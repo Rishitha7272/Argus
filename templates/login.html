@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Argus | Sign in</title>
+  <link rel="stylesheet" href="/static/css/intro.css">
+</head>
+<body>
+
+  <!-- Intro splash: plays once per browser session, ends on the poster -->
+  <div id="intro" class="intro" hidden>
+    <video id="introVideo" muted playsinline preload="auto"
+           poster="/static/img/argus-poster.jpg"
+           aria-label="KARE ACM Student Chapter presents Argus">
+      <source src="/static/video/argus-intro.mp4" type="video/mp4">
+    </video>
+    <button id="skipIntro" class="skip" type="button">Skip intro</button>
+  </div>
+
+  <!-- Login page -->
+  <main class="page">
+    <section class="card" aria-labelledby="title">
+
+      <div class="logo-tile" aria-hidden="true">
+        <svg viewBox="0 0 120 120" width="84" height="84" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="dia" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#90b4ce"/>
+              <stop offset="1" stop-color="#3da9fc"/>
+            </linearGradient>
+          </defs>
+          <polygon points="60,4 116,60 60,116 4,60" fill="url(#dia)"/>
+          <circle cx="60" cy="60" r="27" fill="none" stroke="#fff" stroke-width="3"/>
+          <text x="60" y="53" text-anchor="middle" font-family="Arial, Helvetica, sans-serif"
+                font-size="12" font-weight="700" fill="#fff">KARE</text>
+          <text x="60" y="68" text-anchor="middle" font-family="Arial, Helvetica, sans-serif"
+                font-size="12" font-weight="700" fill="#fff">ACM</text>
+          <text x="60" y="78" text-anchor="middle" font-family="Arial, Helvetica, sans-serif"
+                font-size="4" font-weight="700" fill="#fff">STUDENT CHAPTER</text>
+        </svg>
+      </div>
+
+      <h1 id="title" class="brand">Argus</h1>
+      <p class="tagline">KARE ACM &nbsp;&middot;&nbsp; Attendance System</p>
+
+      <form id="loginForm" method="post" action="/api/auth/login" autocomplete="on">
+
+        <label for="username">Username</label>
+        <div class="field">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="8" r="3.2"/>
+            <path d="M5.5 19c.6-3.3 3.2-5 6.5-5s5.9 1.7 6.5 5"/>
+          </svg>
+          <input id="username" name="username" type="text" placeholder="Enter your username"
+                 autocomplete="username" autocapitalize="none" spellcheck="false" required>
+        </div>
+
+        <label for="password">Password</label>
+        <div class="field">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="5" y="11" width="14" height="9" rx="2.5"/>
+            <path d="M8.5 11V8.5a3.5 3.5 0 0 1 7 0V11"/>
+            <circle cx="12" cy="15.5" r="1" class="dot"/>
+          </svg>
+          <input id="password" name="password" type="password" placeholder="Enter your password"
+                 autocomplete="current-password" required>
+          <button id="togglePassword" class="eye" type="button"
+                  aria-label="Show password" aria-pressed="false">
+            <svg class="eye-off" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 12s3.5-6 9-6c1.6 0 3 .5 4.2 1.2M21 12s-3.5 6-9 6c-1.6 0-3-.5-4.2-1.2"/>
+              <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>
+              <path d="M4 4l16 16"/>
+            </svg>
+            <svg class="eye-on" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/>
+              <circle cx="12" cy="12" r="3"/>
+            </svg>
+          </button>
+        </div>
+
+        <button type="submit" class="primary">Login</button>
+      </form>
+
+      <p class="notice">Secure access for <strong>KARE ACM</strong> members only</p>
+    </section>
+  </main>
+
+  <script src="/static/js/intro.js"></script>
+</body>
+</html>

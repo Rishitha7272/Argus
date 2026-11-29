@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+data/raw_uploads/*
+!data/raw_uploads/.gitkeep
+data/enroll_photos/*
+!data/enroll_photos/.gitkeep
+data/test_photos/*
+!data/test_photos/.gitkeep
+data/embeddings.npz
+data/attendance/*
+!data/attendance/.gitkeep
+data/photo_map.csv
+data/photo_report.csv
+data/rename_report.csv
+data/manual_matches.csv

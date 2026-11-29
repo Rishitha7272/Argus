@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Attendance · Argus</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/css/attendance.css">
+</head>
+<!-- data-role is "admin" or "volunteer". Set it from the logged-in user in Flask. -->
+<body data-role="admin">
+
+  <!-- Circle cursor (static/js/cursor.js) -->
+  <div class="cursor" id="cursor" aria-hidden="true"></div>
+
+  <!-- ============ Navigation ============ -->
+  <header class="nav">
+    <div class="nav-inner">
+      <a href="/attendance" class="brand" aria-label="Argus home">
+        <img src="/static/img/acm-logo.png" alt="KARE ACM Student Chapter" class="brand-logo"
+             onerror="this.style.display='none'">
+        <span class="wordmark">Argus</span>
+      </a>
+
+      <button class="nav-toggle" id="navToggle" aria-label="Open menu" aria-expanded="false" aria-controls="navLinks">
+        <span></span><span></span><span></span>
+      </button>
+
+      <nav class="nav-links" id="navLinks" aria-label="Main">
+        <span class="nav-pill" id="navPill" aria-hidden="true"></span>
+        <a href="/attendance" class="nav-link active" aria-current="page">Attendance</a>
+        <a href="/history" class="nav-link">History</a>
+        <a href="/help" class="nav-link">Help</a>
+
+        <div class="dropdown" id="profileMenu">
+          <button class="nav-link dropdown-toggle" id="profileBtn" aria-haspopup="true" aria-expanded="false">
+            Profile
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <ul class="dropdown-menu" role="menu" aria-labelledby="profileBtn">
+            <li><a role="menuitem" href="/change-password">Change password</a></li>
+            <li><a role="menuitem" href="/settings">Settings</a></li>
+            <li class="divider" role="separator"></li>
+            <li><a role="menuitem" href="/logout" class="danger">Sign out</a></li>
+          </ul>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main class="page">
+
+    <div class="page-head">
+      <div>
+        <h1>Attendance</h1>
+        <p class="sub" id="liveSummary">Loading event…</p>
+      </div>
+    </div>
+
+    <!-- ============ 1. Manage events (admin only) ============ -->
+    <section class="card admin-only" id="eventsCard" aria-labelledby="eventsTitle">
+      <div class="card-head">
+        <h2 id="eventsTitle">Manage events</h2>
+        <button class="btn btn-ghost btn-sm" id="toggleCreate" aria-expanded="true" aria-controls="createForm">Hide form</button>
+      </div>
+
+      <div class="events-grid">
+        <form class="create" id="createForm" novalidate>
+          <h3>Create an event</h3>
+          <div class="field">
+            <label for="evName">Event name</label>
+            <input id="evName" name="name" type="text" placeholder="e.g. Python Bootcamp" maxlength="80" required>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="evDate">Date</label>
+              <input id="evDate" name="date" type="date" required>
+            </div>
+            <div class="field">
+              <label for="evSessions">Sessions</label>
+              <input id="evSessions" name="sessions" type="number" min="1" max="10" value="1" required>
+            </div>
+          </div>
+          <p class="hint">How many times will attendance be taken in this event?</p>
+          <p class="form-error" id="createError" role="alert" hidden></p>
+          <button type="submit" class="btn btn-primary">Create event</button>
+          <p class="note">Only one event can be live at a time. Close the live event before opening another.</p>
+        </form>
+
+        <div class="events-list-wrap">
+          <h3>Events</h3>
+          <div class="table-scroll">
+            <table class="table" id="eventsTable">
+              <thead>
+                <tr><th>Event</th><th>Date</th><th>Sessions</th><th>Status</th><th class="right">Action</th></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 2. Data: face recognition + manual entry ============ -->
+    <section class="card" id="dataCard" aria-labelledby="dataTitle">
+      <div class="card-head">
+        <div class="head-left">
+          <h2 id="dataTitle">Data</h2>
+          <div class="select-wrap">
+            <label for="sessionSelect" class="visually-hidden">Session</label>
+            <select id="sessionSelect"></select>
+          </div>
+        </div>
+        <div class="head-right">
+          <button class="btn btn-outline admin-only" id="openRegistration" aria-haspopup="dialog">
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 11V3m0 0L5 6m3-3 3 3M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            Registration data
+          </button>
+          <button class="btn btn-primary admin-only" id="exportMain">
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m0 0 3-3m-3 3L5 7M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            Export Excel
+          </button>
+        </div>
+      </div>
+
+      <div class="tabs" role="tablist" aria-label="Marking method">
+        <button class="tab active" role="tab" id="tabFace" aria-selected="true" aria-controls="panelFace">Face recognition</button>
+        <button class="tab" role="tab" id="tabManual" aria-selected="false" aria-controls="panelManual" tabindex="-1">Manual entry</button>
+      </div>
+
+      <div class="empty" id="dataEmpty" hidden>
+        <strong>No live event</strong>
+        <span>Open an event under Manage events to start taking attendance.</span>
+      </div>
+
+      <!-- Face recognition -->
+      <div class="panel" id="panelFace" role="tabpanel" aria-labelledby="tabFace">
+        <div class="scan-grid">
+          <div class="scan">
+            <div class="preview" id="preview">
+              <video id="video" autoplay playsinline muted></video>
+              <div class="preview-idle" id="previewIdle">
+                <svg width="44" height="44" viewBox="0 0 48 48" aria-hidden="true"><path d="M8 17V12a4 4 0 0 1 4-4h5M31 8h5a4 4 0 0 1 4 4v5M40 31v5a4 4 0 0 1-4 4h-5M17 40h-5a4 4 0 0 1-4-4v-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="24" cy="21" r="5" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M15 34c1.5-4 5-6 9-6s7.5 2 9 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+                <span>Camera is off</span>
+                <button type="button" class="btn btn-primary btn-sm preview-cta" id="btnTurnOnCam">Turn On Camera</button>
+              </div>
+              <span class="status-chip" id="scanStatus" data-state="idle">Idle</span>
+            </div>
+            <div class="controls">
+              <button class="btn btn-primary btn-lg" id="btnStart">Start</button>
+              <button class="btn btn-outline btn-lg" id="btnPause" disabled>Pause</button>
+              <button class="btn btn-outline btn-lg" id="btnStop" disabled>Stop</button>
+            </div>
+            <p class="form-error" id="camError" role="alert" hidden></p>
+          </div>
+
+          <div class="stats-col">
+            <dl class="stats" aria-label="Counters for this session">
+              <div class="stat stat--total">
+                <div class="stat-head">
+                  <dt>Total registered</dt>
+                  <span class="stat-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                  </span>
+                </div>
+                <div class="stat-val">
+                  <dd id="statTotal">0</dd>
+                  <span class="stat-pct" id="pctTotal">0% roster</span>
+                </div>
+                <div class="stat-bar" aria-hidden="true"><span id="barTotal"></span></div>
+              </div>
+
+              <div class="stat stat--present">
+                <div class="stat-head">
+                  <dt>Attended</dt>
+                  <span class="stat-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                  </span>
+                </div>
+                <div class="stat-val">
+                  <dd id="statPresent">0</dd>
+                  <span class="stat-pct" id="pctPresent">0% checked in</span>
+                </div>
+                <div class="stat-bar" aria-hidden="true"><span id="barPresent"></span></div>
+              </div>
+
+              <div class="stat stat--unsure stat--clickable" id="statUnsureCard" role="button" tabindex="0" title="Click to filter pending reviews in Live attendance">
+                <div class="stat-head">
+                  <dt>Yet to be reviewed</dt>
+                  <span class="stat-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                  </span>
+                </div>
+                <div class="stat-val">
+                  <dd id="statUnsure">0</dd>
+                  <span class="stat-pct" id="pctUnsure">0% pending</span>
+                </div>
+                <div class="stat-bar" aria-hidden="true"><span id="barUnsure"></span></div>
+              </div>
+
+              <div class="stat stat--absent">
+                <div class="stat-head">
+                  <dt>Absent</dt>
+                  <span class="stat-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="17" y1="8" x2="22" y2="13"/><line x1="22" y1="8" x2="17" y2="13"/></svg>
+                  </span>
+                </div>
+                <div class="stat-val">
+                  <dd id="statAbsent">0</dd>
+                  <span class="stat-pct" id="pctAbsent">0% absent</span>
+                </div>
+                <div class="stat-bar" aria-hidden="true"><span id="barAbsent"></span></div>
+              </div>
+            </dl>
+
+            <div class="recent-checkins" aria-label="Recent check-ins">
+              <div class="recent-head">
+                <h3>Recent Check-ins</h3>
+                <span class="recent-sub">Latest activity</span>
+              </div>
+              <ul class="recent-list" id="recentCheckinsList">
+                <li class="recent-empty">No check-ins yet. Turn on the camera to start.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Manual entry -->
+      <div class="panel" id="panelManual" role="tabpanel" aria-labelledby="tabManual" hidden>
+        <div class="manual-grid">
+          <form class="lookup" id="lookupForm" novalidate>
+            <h3>Look up a student</h3>
+            <p class="hint">Use this when the camera cannot recognise someone. Type the register number to check it against the registered list.</p>
+            <div class="field">
+              <label for="regInput">Register number</label>
+              <div class="input-btn">
+                <input id="regInput" type="text" inputmode="numeric" autocomplete="off" placeholder="e.g. 99230041001">
+                <button type="submit" class="btn btn-primary">Look up</button>
+              </div>
+            </div>
+          </form>
+
+          <div class="result" id="lookupResult" aria-live="polite">
+            <div class="result-empty">
+              <span class="result-empty-icon" aria-hidden="true">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="12" cy="10" r="3"/><path d="M7 17c1-2.2 3-3.2 5-3.2s4 1 5 3.2"/></svg>
+              </span>
+              <strong>Student details will appear here</strong>
+              <p class="muted">Enter a register number on the left to view photo, section, and attendance status.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 3. Live attendance ============ -->
+    <section class="card" id="liveCard" aria-labelledby="liveTitle">
+      <div class="card-head">
+        <h2 id="liveTitle">Live attendance</h2>
+      </div>
+
+      <div class="live-tools">
+        <div class="chips" role="group" aria-label="Filter by status">
+          <button class="chip active" data-filter="all">All <span id="cAll">0</span></button>
+          <button class="chip" data-filter="present"><i class="dot present"></i>Present <span id="cPresent">0</span></button>
+          <button class="chip" data-filter="unsure"><i class="dot unsure"></i>Unsure <span id="cUnsure">0</span></button>
+          <button class="chip" data-filter="absent"><i class="dot absent"></i>Absent <span id="cAbsent">0</span></button>
+        </div>
+        <div class="search admin-only">
+          <label for="searchInput" class="visually-hidden">Search students</label>
+          <input id="searchInput" type="search" placeholder="Search name or register number">
+        </div>
+      </div>
+
+      <p class="note volunteer-only" hidden>Volunteers see counts only. Ask an admin to review individual records.</p>
+
+      <div class="table-scroll admin-only">
+        <table class="table" id="liveTable">
+          <thead>
+            <tr><th>Register no.</th><th>Name</th><th>Status</th><th>Time</th><th>Marked by</th><th class="right">Review</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+
+
+  <!-- Registration data modal (admin) -->
+  <div class="modal" id="regModal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="regTitle">
+      <div class="modal-head">
+        <div>
+          <h2 id="regTitle">Registration data</h2>
+          <p class="sub" id="regEvent"></p>
+        </div>
+        <button class="icon-btn" id="regClose" aria-label="Close">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+
+      <form id="regForm" novalidate>
+        <div class="field">
+          <span class="label-text">Registration sheet</span>
+          <label class="file-pick" for="regSheet">
+            <input id="regSheet" type="file" accept=".xlsx,.xls,.csv">
+            <span class="file-btn">Choose file</span>
+            <span class="file-name" id="regSheetName">Excel or CSV, no file chosen</span>
+          </label>
+        </div>
+
+        <div class="field">
+          <span class="label-text">Photo folder</span>
+          <label class="file-pick" for="regPhotos">
+            <input id="regPhotos" type="file" webkitdirectory multiple>
+            <span class="file-btn">Choose folder</span>
+            <span class="file-name" id="regPhotosName">No folder chosen</span>
+          </label>
+        </div>
+
+        <p class="form-error" id="regError" role="alert" hidden></p>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="regCancel">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="regSave" disabled>Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="/static/js/cursor.js"></script>
+  <script src="/static/js/nav.js"></script>
+  <script src="/static/js/attendance.js"></script>
+  <script src="/static/js/buttons.js" defer></script>
+</body>
+</html>
