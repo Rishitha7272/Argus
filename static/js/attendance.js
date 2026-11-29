@@ -1,59 +1,31 @@
 /* =========================================================
-   Argus · Attendance page (frontend only)
-   All data below is mock data held in memory. Replace the
-   functions marked "BACKEND" with fetch() calls when the API is ready.
+   Argus · Attendance page (connected to FastAPI backend)
    ========================================================= */
 (function () {
   "use strict";
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
-  const ROLE = document.body.dataset.role || "volunteer";
+  const ROLE = document.body.dataset.role || "admin";
   const isAdmin = ROLE === "admin";
 
-  /* ---------------- Mock data (BACKEND: replace) ---------------- */
-  const students = [
-    { reg: "99230041001", name: "Aarav Krishnan",   dept: "CSE (AI & ML)", year: "3rd year", email: "aarav.k@klu.ac.in" },
-    { reg: "99230041002", name: "Divya Lakshmi",    dept: "CSE",           year: "3rd year", email: "divya.l@klu.ac.in" },
-    { reg: "99230041003", name: "Harish Raj",       dept: "IT",            year: "2nd year", email: "harish.r@klu.ac.in" },
-    { reg: "99230041004", name: "Meenakshi S",      dept: "CSE (AI & ML)", year: "3rd year", email: "meenakshi.s@klu.ac.in" },
-    { reg: "99230041005", name: "Karthik Venkat",   dept: "ECE",           year: "2nd year", email: "karthik.v@klu.ac.in" },
-    { reg: "99230041006", name: "Nandhini P",       dept: "CSE",           year: "4th year", email: "nandhini.p@klu.ac.in" },
-    { reg: "99230041007", name: "Rohit Sharma",     dept: "IT",            year: "3rd year", email: "rohit.s@klu.ac.in" },
-    { reg: "99230041008", name: "Sneha Iyer",       dept: "CSE (AI & ML)", year: "2nd year", email: "sneha.i@klu.ac.in" },
-    { reg: "99230041009", name: "Tarun Balaji",     dept: "EEE",           year: "3rd year", email: "tarun.b@klu.ac.in" },
-    { reg: "99230041010", name: "Vaishnavi R",      dept: "CSE",           year: "2nd year", email: "vaishnavi.r@klu.ac.in" },
-    { reg: "99230041011", name: "Yogesh Kumar",     dept: "Mechanical",    year: "4th year", email: "yogesh.k@klu.ac.in" },
-    { reg: "99230041012", name: "Zoya Fatima",      dept: "CSE (AI & ML)", year: "3rd year", email: "zoya.f@klu.ac.in" }
-  ];
+  /* ---------------- In-memory mirror of server state ---------------- */
+  let students = [];
+  let events = [];
+  let attendance = {}; // attendance[eventId][sessionIndex][reg] = { status, time, by, reason }
 
-  const events = [
-    { id: 3, name: "Intro to Machine Learning Workshop", date: "2026-11-28", sessions: 3, status: "live" },
-    { id: 2, name: "Web Development Bootcamp",           date: "2026-10-14", sessions: 2, status: "closed" },
-    { id: 1, name: "Competitive Programming Contest",    date: "2026-09-02", sessions: 1, status: "closed" }
-  ];
-
-  // attendance[eventId][sessionIndex][reg] = { status, time, by, reason? }
-  const attendance = {
-    3: {
-      0: {
-        "99230041001": { status: "present", time: "10:02", by: "Face" },
-        "99230041002": { status: "present", time: "10:04", by: "Face" },
-        "99230041004": { status: "present", time: "10:07", by: "Manual" },
-        "99230041006": { status: "unsure",  time: "10:09", by: "Face" },
-        "99230041008": { status: "present", time: "10:11", by: "Face" },
-        "99230041010": { status: "unsure",  time: "10:12", by: "Face" }
-      }
-    }
-  };
-
-  /* ---------------- State ---------------- */
-  const state = { session: 0, filter: "all", query: "", lookedUp: null };
+  const state = { selectedEventId: null, session: 0, filter: "all", query: "", lookedUp: null, lookedUpStudent: null };
 
   const liveEvent = () => events.find((e) => e.status === "live") || null;
+  const activeEvent = () => {
+    if (state.selectedEventId != null && state.selectedEventId !== "") {
+      return events.find((e) => String(e.id) === String(state.selectedEventId)) || null;
+    }
+    return null;
+  };
 
   function records() {
-    const ev = liveEvent();
+    const ev = activeEvent();
     if (!ev) return {};
     attendance[ev.id] = attendance[ev.id] || {};
     attendance[ev.id][state.session] = attendance[ev.id][state.session] || {};
@@ -62,7 +34,7 @@
 
   function statusOf(reg) {
     const r = records()[reg];
-    return r ? r.status : "absent";
+    return r ? r.status : "unsure";
   }
 
   function counts() {
@@ -71,30 +43,88 @@
     return c;
   }
 
-  const now = () => {
-    const d = new Date();
-    return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
-  };
-
-  /* BACKEND: POST the change, then re-render on success. */
-  function mark(reg, status, by, reason) {
-    const ev = liveEvent();
-    if (!ev) return false;
-    const recs = records();
-    if (status === "absent") {
-      delete recs[reg];
-      if (reason) recs[reg] = { status: "absent", time: now(), by: by, reason: reason };
-    } else {
-      recs[reg] = { status: status, time: now(), by: by };
-      if (reason) recs[reg].reason = reason;
+  /* ---------------- API helper ---------------- */
+  async function api(url, opts = {}) {
+    const res = await fetch(url, { credentials: "same-origin", ...opts });
+    if (res.status === 401) {
+      window.location.href = "/";
+      throw new Error("Sign in required");
     }
-    renderData();
-    renderLive();
-    return true;
+    const ct = res.headers.get("content-type") || "";
+    const data = ct.includes("application/json") ? await res.json().catch(() => ({})) : null;
+    if (!res.ok) {
+      const msg = (data && (data.detail || data.message)) || `Request failed (${res.status})`;
+      throw new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+    }
+    return data;
   }
 
-  /* Hook for the face engine: Argus.mark("99230041003", "present", "Face") */
-  window.Argus = { mark: (reg, status, by) => mark(reg, status, by || "Face") };
+  async function loadEvents() {
+    events = await api("/api/events");
+    if (state.selectedEventId != null && !events.some((e) => String(e.id) === String(state.selectedEventId))) {
+      state.selectedEventId = null;
+    }
+    if (state.selectedEventId == null) {
+      const live = liveEvent();
+      state.selectedEventId = live ? live.id : null;
+    }
+  }
+
+  async function loadAttendance() {
+    const ev = activeEvent();
+    if (!ev) {
+      students = [];
+      return;
+    }
+    const rows = await api(`/api/events/${ev.id}/attendance?session=${state.session}`);
+    students = rows.map((r) => ({
+      reg: r.reg,
+      name: r.name,
+      dept: r.dept || "",
+      year: r.year || "",
+      email: r.email || "",
+      photo: r.photo || ""
+    }));
+    attendance[ev.id] = attendance[ev.id] || {};
+    const map = {};
+    rows.forEach((r) => {
+      if (r.status !== "unsure" || r.reason || r.time) {
+        map[r.reg] = { status: r.status, time: r.time || "", by: r.by || "", reason: r.reason || "" };
+      }
+    });
+    attendance[ev.id][state.session] = map;
+    if (state.lookedUp) {
+      state.lookedUpStudent = students.find((x) => x.reg === state.lookedUp) || state.lookedUpStudent;
+    }
+  }
+
+  async function mark(reg, status, by, reason) {
+    const ev = activeEvent();
+    if (!ev) return false;
+    try {
+      await api(`/api/events/${ev.id}/attendance`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          reg,
+          session: state.session,
+          status,
+          by,
+          reason: reason || ""
+        })
+      });
+      await loadAttendance();
+      renderData();
+      renderLive();
+      return true;
+    } catch (err) {
+      toast(err.message || "Could not save attendance.");
+      return false;
+    }
+  }
+
+  /* Hook for external triggers: Argus.mark("99230041003", "present", "Admin", "Reason") */
+  window.Argus = { mark: (reg, status, by, reason) => mark(reg, status, by || "Admin", reason || "") };
 
   /* ---------------- Helpers ---------------- */
   const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -112,20 +142,8 @@
     t.textContent = msg;
     t.classList.add("show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove("show"), 2600);
+    toastTimer = setTimeout(() => t.classList.remove("show"), 3000);
   }
-
-  function downloadCSV(filename, rows) {
-    const csv = rows.map((r) => r.map((c) => '"' + String(c).replace(/"/g, '""') + '"').join(",")).join("\r\n");
-    const blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url; a.download = filename;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 500);
-  }
-
-  const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
   /* ---------------- Navigation ---------------- */
   const navToggle = $("#navToggle");
@@ -158,7 +176,7 @@
     e.currentTarget.setAttribute("aria-expanded", String(!collapsed));
   });
 
-  $("#createForm").addEventListener("submit", (e) => {
+  $("#createForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const form = e.target;
     const submitBtn = form.querySelector("button[type='submit']");
@@ -177,27 +195,35 @@
     err.textContent = msg;
     if (msg) return;
 
-    const commitEvent = () => {
-      /* BACKEND: POST /events */
-      events.push({ id: Date.now(), name, date, sessions, status: "ready" });
-      form.reset();
-      evDate.value = new Date().toISOString().slice(0, 10);
-      $("#evSessions").value = 1;
-      renderEvents();
-      toast("Event created. Open it when you are ready to start.");
-    };
-
-    if (submitBtn && typeof submitBtn._cePlay === "function") {
-      submitBtn._cePlay(commitEvent);
-    } else {
-      commitEvent();
+    try {
+      const created = await api("/api/events", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, date, sessions })
+      });
+      const commitEvent = () => {
+        events.unshift(created);
+        form.reset();
+        evDate.value = new Date().toISOString().slice(0, 10);
+        $("#evSessions").value = 1;
+        renderEvents();
+        toast("Event created. Open it when you are ready to start.");
+      };
+      if (submitBtn && typeof submitBtn._cePlay === "function") {
+        submitBtn._cePlay(commitEvent);
+      } else {
+        commitEvent();
+      }
+    } catch (ex) {
+      err.hidden = false;
+      err.textContent = ex.message || "Could not create event.";
     }
   });
 
   function renderEvents() {
     const live = liveEvent();
-    const order = { live: 0, ready: 1, closed: 2 };
-    const list = events.slice().sort((a, b) => order[a.status] - order[b.status] || b.date.localeCompare(a.date));
+    const order = { live: 0, upcoming: 1, ready: 1, closed: 2 };
+    const list = events.slice().sort((a, b) => (order[a.status] ?? 1) - (order[b.status] ?? 1) || b.date.localeCompare(a.date));
     const tbody = $("#eventsTable tbody");
 
     tbody.innerHTML = list.map((ev) => {
@@ -208,52 +234,90 @@
         const blocked = live && live.id !== ev.id;
         action = `<button class="btn btn-outline btn-sm" data-act="open" data-id="${ev.id}" ${blocked ? 'disabled title="Close the live event first"' : ""}>${ev.status === "closed" ? "Reopen" : "Open"}</button>`;
       }
-      const label = ev.status === "ready" ? "Not started" : cap(ev.status);
+      const delBtn = `<button class="btn btn-danger btn-sm" data-act="delete" data-id="${ev.id}">Delete</button>`;
+      const label = (ev.status === "ready" || ev.status === "upcoming") ? "Not started" : cap(ev.status);
       return `<tr class="${ev.status === "live" ? "row-live" : ""}">
         <td class="name">${esc(ev.name)}</td>
         <td>${esc(fmtDate(ev.date))}</td>
         <td>${ev.sessions}</td>
         <td><span class="pill ${ev.status}">${label}</span></td>
-        <td class="right">${action}</td>
+        <td class="right"><span class="actions">${action}${delBtn}</span></td>
       </tr>`;
     }).join("") || `<tr><td colspan="5" class="empty-row">No events yet. Create your first event.</td></tr>`;
   }
 
-  $("#eventsTable").addEventListener("click", (e) => {
+  $("#eventsTable").addEventListener("click", async (e) => {
     const btn = e.target.closest("button[data-act]");
     if (!btn) return;
     const ev = events.find((x) => String(x.id) === btn.dataset.id);
     if (!ev) return;
 
-    if (btn.dataset.act === "open") {
-      if (liveEvent() && liveEvent().id !== ev.id) return toast("Only one event can be live. Close the current one first.");
-      /* BACKEND: POST /events/:id/open */
-      ev.status = "live";
-      state.session = 0;
-      toast(`${ev.name} is now live.`);
-    } else {
-      if (!window.confirm(`Close "${ev.name}"? Scanning will stop.`)) return;
-      /* BACKEND: POST /events/:id/close */
-      ev.status = "closed";
-      stopCamera();
-      toast(`${ev.name} is closed.`);
+    try {
+      if (btn.dataset.act === "open") {
+        if (liveEvent() && liveEvent().id !== ev.id) return toast("Only one event can be live. Close the current one first.");
+        await api(`/api/events/${ev.id}/open`, { method: "POST" });
+        state.selectedEventId = ev.id;
+        state.session = 0;
+        await loadEvents();
+        await loadAttendance();
+        toast(`${ev.name} is now live.`);
+      } else if (btn.dataset.act === "close") {
+        if (!window.confirm(`Close "${ev.name}"? Scanning will stop.`)) return;
+        await api(`/api/events/${ev.id}/close`, { method: "POST" });
+        stopCamera();
+        await loadEvents();
+        await loadAttendance();
+        toast(`${ev.name} is closed.`);
+      } else if (btn.dataset.act === "delete") {
+        if (!window.confirm(`Delete "${ev.name}"? This permanently removes the event, its roster, and all attendance records.`)) return;
+        await api(`/api/events/${ev.id}`, { method: "DELETE" });
+        if (ev.status === "live" || String(state.selectedEventId) === String(ev.id)) {
+          stopCamera();
+          state.selectedEventId = null;
+          state.session = 0;
+        }
+        delete attendance[ev.id];
+        await loadEvents();
+        await loadAttendance();
+        toast(`${ev.name} deleted.`);
+      }
+      renderAll();
+    } catch (err) {
+      toast(err.message || "Could not update event.");
     }
-    renderAll();
   });
 
-  /* ---------------- Summary line + session select ---------------- */
+  /* ---------------- Summary line + event & session select ---------------- */
   function renderHeader() {
-    const ev = liveEvent();
+    const live = liveEvent();
     const sub = $("#liveSummary");
+    const evSel = $("#eventSelect");
     const sel = $("#sessionSelect");
 
-    if (!ev) {
+    if (!live) {
       sub.textContent = "No event is live right now.";
-      sel.innerHTML = "";
+    } else {
+      sub.innerHTML = `Live event: <strong>${esc(live.name)}</strong> on ${esc(fmtDate(live.date))}`;
+    }
+
+    if (evSel) {
+      const opts = [`<option value="">Choose an event…</option>`].concat(
+        events.map((e) => {
+          const tag = e.status === "live" ? " (Live)" : "";
+          const selected = String(e.id) === String(state.selectedEventId) ? "selected" : "";
+          return `<option value="${e.id}" ${selected}>${esc(e.name)}${tag}</option>`;
+        })
+      );
+      evSel.innerHTML = opts.join("");
+      evSel.disabled = events.length === 0;
+    }
+
+    const ev = activeEvent();
+    if (!ev) {
+      sel.innerHTML = `<option value="0">No session</option>`;
       sel.disabled = true;
       return;
     }
-    sub.innerHTML = `Live event: <strong>${esc(ev.name)}</strong> on ${esc(fmtDate(ev.date))}`;
     sel.disabled = false;
     if (state.session >= ev.sessions) state.session = 0;
     sel.innerHTML = Array.from({ length: ev.sessions }, (_, i) =>
@@ -261,9 +325,27 @@
     ).join("");
   }
 
-  $("#sessionSelect").addEventListener("change", (e) => {
+  if ($("#eventSelect")) {
+    $("#eventSelect").addEventListener("change", async (e) => {
+      const val = e.target.value;
+      stopCamera();
+      state.selectedEventId = val ? val : null;
+      state.session = 0;
+      state.lookedUp = null;
+      state.lookedUpStudent = null;
+      await loadAttendance();
+      renderHeader();
+      renderData();
+      renderLive();
+      resetLookup();
+    });
+  }
+
+  $("#sessionSelect").addEventListener("change", async (e) => {
     state.session = parseInt(e.target.value, 10) || 0;
     state.lookedUp = null;
+    state.lookedUpStudent = null;
+    await loadAttendance();
     renderData();
     renderLive();
     resetLookup();
@@ -279,7 +361,7 @@
       t.classList.toggle("active", on);
       t.setAttribute("aria-selected", String(on));
       t.tabIndex = on ? 0 : -1;
-      panels[idx].hidden = !on || !liveEvent();
+      panels[idx].hidden = !on;
     });
     if (i === 1) stopCamera();
   }
@@ -294,12 +376,13 @@
   });
 
   function renderData() {
-    const ev = liveEvent();
+    const ev = activeEvent();
     const has = !!ev;
-    $("#dataEmpty").hidden = has;
+    const isLive = !!(ev && ev.status === "live");
+    $("#dataEmpty").hidden = true;
     const activeIdx = tabs.findIndex((t) => t.classList.contains("active"));
-    panels.forEach((p, i) => { p.hidden = !has || i !== activeIdx; });
-    tabs.forEach((t) => { t.disabled = !has; });
+    panels.forEach((p, i) => { p.hidden = i !== activeIdx; });
+    tabs.forEach((t) => { t.disabled = false; });
     $("#exportMain").disabled = !has;
     $("#openRegistration").disabled = !has;
 
@@ -308,26 +391,104 @@
     $("#statPresent").textContent = has ? c.present : 0;
     $("#statUnsure").textContent = has ? c.unsure : 0;
     $("#statAbsent").textContent = has ? c.absent : 0;
-    $("#btnStart").disabled = !has || camState !== "idle";
+    $("#btnStart").disabled = !isLive || camState !== "idle";
   }
 
-  /* ---- Camera ---- */
+  /* ---- Camera & Face Recognition loop ---- */
   const video = $("#video");
   const preview = $("#preview");
   const chip = $("#scanStatus");
   const camErr = $("#camError");
+  const frameCanvas = document.createElement("canvas");
   let stream = null;
   let camState = "idle"; // idle | scanning | paused
+  let scanTimer = null;
+  let scanInFlight = false;
+  let lastUnsureToast = 0;
 
   function setCam(stateName) {
     camState = stateName;
     chip.dataset.state = stateName;
     chip.textContent = { idle: "Idle", scanning: "Scanning", paused: "Paused" }[stateName];
     preview.classList.toggle("live", stateName !== "idle");
-    $("#btnStart").disabled = stateName !== "idle" || !liveEvent();
+    const act = activeEvent();
+    $("#btnStart").disabled = stateName !== "idle" || !(act && act.status === "live");
     $("#btnPause").disabled = stateName === "idle";
     $("#btnStop").disabled = stateName === "idle";
     $("#btnPause").textContent = stateName === "paused" ? "Resume" : "Pause";
+  }
+
+  function stopScanLoop() {
+    if (scanTimer) {
+      clearTimeout(scanTimer);
+      scanTimer = null;
+    }
+  }
+
+  async function scanFrameOnce() {
+    if (camState !== "scanning" || scanInFlight) return;
+    const ev = liveEvent();
+    if (!ev || !video.videoWidth || !video.videoHeight) {
+      scanTimer = setTimeout(scanFrameOnce, 500);
+      return;
+    }
+    scanInFlight = true;
+    try {
+      const scale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
+      frameCanvas.width = Math.round(video.videoWidth * scale);
+      frameCanvas.height = Math.round(video.videoHeight * scale);
+      const ctx = frameCanvas.getContext("2d");
+      ctx.drawImage(video, 0, 0, frameCanvas.width, frameCanvas.height);
+
+      const blob = await new Promise((resolve) => frameCanvas.toBlob(resolve, "image/jpeg", 0.82));
+      if (blob && camState === "scanning") {
+        const res = await fetch(`/api/events/${ev.id}/recognize?session=${state.session}`, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/octet-stream" },
+          body: blob
+        });
+        if (res.status === 401) {
+          window.location.href = "/";
+          return;
+        }
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          camErr.textContent = data.detail || "Face recognition failed.";
+          camErr.hidden = false;
+          if (res.status === 409) {
+            stopCamera();
+            return;
+          }
+        } else {
+          camErr.hidden = true;
+          if (data.status === "present") {
+            toast(`${data.name} marked present.`);
+            await loadAttendance();
+            renderData();
+            renderLive();
+          } else if (data.status === "unsure") {
+            if (data.reg) {
+              await loadAttendance();
+              renderData();
+              renderLive();
+            }
+            const tNow = Date.now();
+            if (tNow - lastUnsureToast > 4000) {
+              lastUnsureToast = tNow;
+              toast(data.name ? `${data.name} marked unsure — review manually.` : "Face not recognised — check manually.");
+            }
+          }
+        }
+      }
+    } catch (_) {
+      // Transient network error; continue polling
+    } finally {
+      scanInFlight = false;
+      if (camState === "scanning") {
+        scanTimer = setTimeout(scanFrameOnce, 750);
+      }
+    }
   }
 
   async function startCamera() {
@@ -342,7 +503,8 @@
       video.srcObject = stream;
       await video.play();
       setCam("scanning");
-      /* BACKEND: start sending frames to the face engine here. */
+      stopScanLoop();
+      scanTimer = setTimeout(scanFrameOnce, 450);
     } catch (err) {
       camErr.textContent = err && err.name === "NotAllowedError"
         ? "Camera permission was blocked. Allow camera access in the browser and try again."
@@ -353,26 +515,48 @@
   }
 
   function pauseCamera() {
-    if (camState === "scanning") { video.pause(); setCam("paused"); }
-    else if (camState === "paused") { video.play(); setCam("scanning"); }
+    if (camState === "scanning") {
+      stopScanLoop();
+      video.pause();
+      setCam("paused");
+    } else if (camState === "paused") {
+      video.play();
+      setCam("scanning");
+      scanTimer = setTimeout(scanFrameOnce, 450);
+    }
   }
 
-  function stopCamera() {
+  async function stopCamera(finalizeAbsentees = false) {
+    stopScanLoop();
     if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
     video.srcObject = null;
     setCam("idle");
+    if (finalizeAbsentees === true) {
+      const ev = activeEvent();
+      if (ev) {
+        try {
+          await api(`/api/events/${ev.id}/finalize?session=${state.session}`, { method: "POST" });
+          await loadAttendance();
+          renderData();
+          renderLive();
+        } catch (err) {
+          toast(err.message || "Could not finalize absentees.");
+        }
+      }
+    }
   }
 
   $("#btnStart").addEventListener("click", startCamera);
   $("#btnPause").addEventListener("click", pauseCamera);
-  $("#btnStop").addEventListener("click", stopCamera);
+  $("#btnStop").addEventListener("click", () => stopCamera(true));
   window.addEventListener("pagehide", stopCamera);
 
-  /* ---- Manual entry ---- */
+  /* ---- Manual entry & Walk-in approval ---- */
   const resultBox = $("#lookupResult");
 
   function resetLookup() {
     state.lookedUp = null;
+    state.lookedUpStudent = null;
     resultBox.className = "result";
     resultBox.innerHTML = `
       <div class="result-empty">
@@ -384,32 +568,72 @@
       </div>`;
   }
 
-  /* BACKEND: GET /students/:reg for this event */
-  $("#lookupForm").addEventListener("submit", (e) => {
+  function renderWalkinForm(reg) {
+    resultBox.className = "result filled";
+    resultBox.innerHTML = `
+      <form class="walkin-card" id="walkinForm" novalidate>
+        <div class="walkin-head">
+          <span class="walkin-badge">Not on roster</span>
+          <h3>Approve Walk-in Student</h3>
+          <p class="muted">Register number <strong>${esc(reg)}</strong> is not in the roster. Enter details below to approve &amp; mark present.</p>
+        </div>
+        <div class="walkin-fields">
+          <div class="field">
+            <label for="walkinName">Full name</label>
+            <input id="walkinName" type="text" placeholder="e.g. Ananya Rao" required>
+          </div>
+          <div class="field-row">
+            <div class="field">
+              <label for="walkinDept">Section / Dept</label>
+              <input id="walkinDept" type="text" placeholder="e.g. CSE-A">
+            </div>
+            <div class="field">
+              <label for="walkinYear">Year</label>
+              <input id="walkinYear" type="text" placeholder="e.g. 2nd year">
+            </div>
+          </div>
+        </div>
+        <p class="form-error" id="walkinError" role="alert" hidden></p>
+        <button type="submit" class="btn btn-primary student-action" id="approveWalkinBtn">Approve &amp; Mark Present</button>
+      </form>`;
+    const nameInput = $("#walkinName");
+    if (nameInput) nameInput.focus();
+  }
+
+  $("#lookupForm").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const reg = $("#regInput").value.trim();
+    const ev = activeEvent();
+    if (!ev) return;
+    const reg = $("#regInput").value.trim().toUpperCase();
     if (!reg) {
       resultBox.className = "result error";
       resultBox.textContent = "Type a register number to look up.";
       return;
     }
-    const s = students.find((x) => x.reg === reg);
-    if (!s) {
+    try {
+      const s = await api(`/api/events/${ev.id}/students/${encodeURIComponent(reg)}?session=${state.session}`);
+      state.lookedUp = s.reg;
+      state.lookedUpStudent = s;
+      renderLookup();
+    } catch (err) {
       state.lookedUp = null;
-      resultBox.className = "result error";
-      resultBox.textContent = `No registered student with number ${reg}. Check the number and try again.`;
-      return;
+      state.lookedUpStudent = null;
+      if (/not registered/i.test(err.message)) {
+        state.lookedUp = reg;
+        renderWalkinForm(reg);
+      } else {
+        resultBox.className = "result error";
+        resultBox.textContent = err.message || "Could not look up student.";
+      }
     }
-    state.lookedUp = s.reg;
-    renderLookup();
   });
 
   function renderLookup() {
-    const s = students.find((x) => x.reg === state.lookedUp);
+    const s = state.lookedUpStudent || students.find((x) => x.reg === state.lookedUp);
     if (!s) return resetLookup();
     const st = statusOf(s.reg);
     const statusLabel = st === "present" ? "Marked Present" : st === "unsure" ? "Yet to be reviewed" : "Marked Absent";
-    const sectionText = s.section ? s.section : `${s.dept} · ${s.year}`;
+    const sectionText = s.section ? s.section : [s.dept, s.year].filter(Boolean).join(" · ") || "—";
     const photoHtml = s.photo
       ? `<img src="${esc(s.photo)}" alt="${esc(s.name)}">`
       : `<span>${esc(initials(s.name))}</span>`;
@@ -437,14 +661,59 @@
       </div>`;
   }
 
-  resultBox.addEventListener("click", (e) => {
+  resultBox.addEventListener("click", async (e) => {
     if (!e.target.closest("#confirmManual") || !state.lookedUp) return;
-    const s = students.find((x) => x.reg === state.lookedUp);
-    mark(s.reg, "present", "Manual");
-    renderLookup();
-    toast(`${s.name} marked present.`);
-    $("#regInput").value = "";
-    $("#regInput").focus();
+    const s = state.lookedUpStudent || students.find((x) => x.reg === state.lookedUp);
+    if (!s) return;
+    const ok = await mark(s.reg, "present", "Manual");
+    if (ok) {
+      renderLookup();
+      toast(`${s.name} marked present.`);
+      $("#regInput").value = "";
+      $("#regInput").focus();
+    }
+  });
+
+  resultBox.addEventListener("submit", async (e) => {
+    const form = e.target.closest("#walkinForm");
+    if (!form || !state.lookedUp) return;
+    e.preventDefault();
+    const ev = activeEvent();
+    if (!ev) return;
+    const name = $("#walkinName").value.trim();
+    const dept = $("#walkinDept").value.trim();
+    const year = $("#walkinYear").value.trim();
+    const errEl = $("#walkinError");
+    if (!name) {
+      errEl.hidden = false;
+      errEl.textContent = "Enter the student's full name.";
+      return;
+    }
+    errEl.hidden = true;
+    try {
+      const created = await api(`/api/events/${ev.id}/walkin`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          reg: state.lookedUp,
+          name,
+          dept,
+          year,
+          session: state.session
+        })
+      });
+      await loadAttendance();
+      state.lookedUp = created.reg;
+      state.lookedUpStudent = created;
+      renderData();
+      renderLive();
+      renderLookup();
+      toast(`${created.name} approved as walk-in and marked present.`);
+      $("#regInput").value = "";
+    } catch (err) {
+      errEl.hidden = false;
+      errEl.textContent = err.message || "Could not approve walk-in.";
+    }
   });
 
   /* ---------------- 3. Live attendance ---------------- */
@@ -453,12 +722,12 @@
     return students.filter((s) => {
       const st = statusOf(s.reg);
       if (state.filter !== "all" && st !== state.filter) return false;
-      return !q || s.name.toLowerCase().includes(q) || s.reg.includes(q);
+      return !q || s.name.toLowerCase().includes(q) || s.reg.toLowerCase().includes(q);
     });
   }
 
   function renderLive() {
-    const has = !!liveEvent();
+    const has = !!activeEvent();
     const c = counts();
     $("#cAll").textContent = has ? students.length : 0;
     $("#cPresent").textContent = has ? c.present : 0;
@@ -491,8 +760,8 @@
         <td class="reg">${esc(s.reg)}</td>
         <td class="name">${esc(s.name)}</td>
         <td><span class="pill ${st}">${cap(st)}</span></td>
-        <td>${r ? esc(r.time) : "–"}</td>
-        <td>${r ? esc(r.by) : "–"}</td>
+        <td>${r && r.time ? esc(r.time) : "–"}</td>
+        <td>${r && r.by ? esc(r.by) : "–"}</td>
         <td class="right">${review}</td>
       </tr>`;
     }).join("") || `<tr><td colspan="6" class="empty-row">No students match this filter.</td></tr>`;
@@ -506,50 +775,37 @@
   });
   $("#searchInput").addEventListener("input", (e) => { state.query = e.target.value; renderLive(); });
 
-  $("#liveTable").addEventListener("click", (e) => {
+  $("#liveTable").addEventListener("click", async (e) => {
     const btn = e.target.closest("button[data-act]");
     if (!btn) return;
     const reg = btn.dataset.reg;
     const s = students.find((x) => x.reg === reg);
+    if (!s) return;
     const act = btn.dataset.act;
 
-    if (act === "present") { mark(reg, "present", "Reviewed"); toast(`${s.name} marked present.`); }
-    else if (act === "absent") { mark(reg, "absent", "Reviewed"); toast(`${s.name} marked absent.`); }
-    else {
+    if (act === "present") {
+      if (await mark(reg, "present", "Admin", "Reviewed unsure match")) toast(`${s.name} marked present.`);
+    } else if (act === "absent") {
+      if (await mark(reg, "absent", "Admin", "Reviewed unsure match")) toast(`${s.name} marked absent.`);
+    } else {
       const to = act === "correct-present" ? "present" : "absent";
-      const reason = window.prompt(`Reason for changing ${s.name} to ${to}:`);
+      const reason = window.prompt(`Reason for changing ${s.name} to ${to} (min 5 characters):`);
       if (reason === null) return;
-      if (!reason.trim()) return toast("A reason is required for corrections.");
-      mark(reg, to, "Correction", reason.trim());
-      toast(`${s.name} corrected to ${to}.`);
+      if (reason.trim().length < 5) return toast("A reason of at least 5 characters is required.");
+      if (await mark(reg, to, "Admin", reason.trim())) toast(`${s.name} corrected to ${to}.`);
     }
     if (state.lookedUp === reg) renderLookup();
   });
 
-  /* ---------------- Export (BACKEND: replace with .xlsx download) ---------------- */
-  function rowFor(s) {
-    const r = records()[s.reg];
-    return [s.reg, s.name, s.dept, s.year, r ? r.time : "", r ? r.by : "", r && r.reason ? r.reason : ""];
-  }
-  const head = ["Register number", "Name", "Department", "Year", "Time", "Marked by", "Reason"];
-
+  /* ---------------- Export ---------------- */
   $("#exportMain").addEventListener("click", () => {
-    const ev = liveEvent();
+    const ev = activeEvent();
     if (!ev) return;
-    const by = (st) => students.filter((s) => statusOf(s.reg) === st);
-    const c = counts();
-    const rows = [
-      [`${ev.name} · Session ${state.session + 1}`], [],
-      ["Summary"], ["Total registered", students.length], ["Present", c.present], ["Unsure", c.unsure], ["Absent", c.absent], [],
-      ["Present"], head, ...by("present").map(rowFor), [],
-      ["Unsure"], head, ...by("unsure").map(rowFor), [],
-      ["Absent"], head, ...by("absent").map(rowFor)
-    ];
-    downloadCSV(`${slug(ev.name)}-session-${state.session + 1}.csv`, rows);
-    toast("Exported attendance.");
+    window.location.href = `/api/events/${ev.id}/export`;
+    toast("Exporting attendance CSV...");
   });
 
-  /* ---------------- Registration data (admin) ---------------- */
+  /* ---------------- Registration data & web photo enrolment ---------------- */
   const regModal = $("#regModal");
   const regSheet = $("#regSheet");
   const regPhotos = $("#regPhotos");
@@ -568,13 +824,13 @@
     $("#regSheetName").textContent = sheet ? sheet.name : "Excel or CSV, no file chosen";
     $("#regPhotosName").textContent = regPhotos.files && regPhotos.files.length
       ? photos.length + " photo" + (photos.length === 1 ? "" : "s") + " found"
-      : "No folder chosen";
-    regSave.disabled = !(sheet && photos.length);
+      : "No folder chosen (optional)";
+    regSave.disabled = !sheet;
     regError.hidden = true;
   }
 
   function openReg() {
-    const ev = liveEvent();
+    const ev = activeEvent();
     if (!ev) return;
     regOpener = document.activeElement;
     $("#regEvent").textContent = "For " + ev.name;
@@ -597,7 +853,6 @@
   regModal.addEventListener("mousedown", (e) => { if (e.target === regModal) closeReg(); });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !regModal.hidden) closeReg();
-    // keep Tab inside the dialog
     if (e.key === "Tab" && !regModal.hidden) {
       const f = $$("button:not([disabled]), input, [href]", regModal).filter((n) => n.offsetParent !== null || n.type === "file");
       if (!f.length) return;
@@ -609,23 +864,41 @@
   regSheet.addEventListener("change", refreshReg);
   regPhotos.addEventListener("change", refreshReg);
 
-  $("#regForm").addEventListener("submit", (e) => {
+  $("#regForm").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const ev = activeEvent();
+    if (!ev) return;
     const sheet = regSheet.files && regSheet.files[0];
     const photos = photoFiles();
     let msg = "";
     if (!sheet) msg = "Choose the registration sheet.";
     else if (!SHEET_RE.test(sheet.name)) msg = "The sheet must be an Excel (.xlsx, .xls) or CSV file.";
-    else if (!photos.length) msg = "The folder has no photos. Use .jpg, .jpeg, .png or .webp files.";
     regError.hidden = !msg;
     regError.textContent = msg;
     if (msg) return;
 
-    /* BACKEND: POST multipart/form-data to /events/<id>/registration
-       with the sheet and every photo (use photo.webkitRelativePath for the name). */
-    const sheetName = sheet.name;
-    closeReg();
-    toast("Saved " + sheetName + " and " + photos.length + " photo" + (photos.length === 1 ? "" : "s") + ".");
+    const fd = new FormData();
+    fd.append("file", sheet);
+    photos.forEach((p) => fd.append("photos", p, p.name));
+
+    regSave.disabled = true;
+    try {
+      const res = await api(`/api/events/${ev.id}/registration`, {
+        method: "POST",
+        body: fd
+      });
+      await loadEvents();
+      await loadAttendance();
+      renderAll();
+
+      closeReg();
+      toast(`Imported ${res.imported} students${res.enrolled ? ` and enrolled ${res.enrolled} photos` : ""}.`);
+    } catch (err) {
+      regError.hidden = false;
+      regError.textContent = err.message || "Failed to save registration data.";
+    } finally {
+      regSave.disabled = !regSheet.files[0];
+    }
   });
 
   /* ---------------- Init ---------------- */
@@ -637,6 +910,16 @@
     resetLookup();
   }
 
-  setCam("idle");
-  renderAll();
+  async function init() {
+    setCam("idle");
+    try {
+      await loadEvents();
+      await loadAttendance();
+    } catch (err) {
+      toast(err.message || "Could not load data from server.");
+    }
+    renderAll();
+  }
+
+  init();
 })();

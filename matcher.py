@@ -17,3 +17,8 @@ class Matcher:
         if best_sim >= config.MATCH_THRESHOLD and (best_sim - second) >= config.MARGIN:
             return str(self.reg_nos[best]), best_sim
         return None, best_sim
+
+    def best_candidate(self, emb):
+        sims = self.vectors @ emb
+        best = int(np.argmax(sims))
+        return str(self.reg_nos[best]), float(sims[best])

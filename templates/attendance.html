@@ -103,11 +103,14 @@
       </div>
     </section>
 
-    <!-- ============ 2. Data: face recognition + manual entry ============ -->
-    <section class="card" id="dataCard" aria-labelledby="dataTitle">
+    <!-- ============ 2. Attendance capture: face recognition + manual entry ============ -->
+    <section class="card" id="dataCard" aria-label="Attendance capture">
       <div class="card-head">
         <div class="head-left">
-          <h2 id="dataTitle">Data</h2>
+          <div class="select-wrap">
+            <label for="eventSelect" class="visually-hidden">Event</label>
+            <select id="eventSelect"></select>
+          </div>
           <div class="select-wrap">
             <label for="sessionSelect" class="visually-hidden">Session</label>
             <select id="sessionSelect"></select>
