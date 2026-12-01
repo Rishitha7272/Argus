@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Help &amp; Admin Guide · Argus</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/css/attendance.css">
+  <link rel="stylesheet" href="/static/css/help.css">
+</head>
+
+<body data-role="admin">
+
+  <!-- Circle cursor (static/js/cursor.js) -->
+  <div class="cursor" id="cursor" aria-hidden="true"></div>
+
+  <!-- ============ Navigation ============ -->
+  <header class="nav">
+    <div class="nav-inner">
+      <a href="/attendance" class="brand" aria-label="Argus home">
+        <img src="/static/img/acm-logo.png" alt="KARE ACM Student Chapter" class="brand-logo"
+          onerror="this.style.display='none'">
+        <span class="wordmark">Argus</span>
+      </a>
+
+      <button class="nav-toggle" id="navToggle" aria-label="Open menu" aria-expanded="false" aria-controls="navLinks">
+        <span></span><span></span><span></span>
+      </button>
+
+      <nav class="nav-links" id="navLinks" aria-label="Main">
+        <span class="nav-pill" id="navPill" aria-hidden="true"></span>
+        <a href="/attendance" class="nav-link">Attendance</a>
+        <a href="/history" class="nav-link">History</a>
+        <a href="/help" class="nav-link active" aria-current="page">Help</a>
+
+        <div class="dropdown" id="profileMenu">
+          <button class="nav-link dropdown-toggle" id="profileBtn" aria-haspopup="true" aria-expanded="false">
+            Profile
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+              <path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+                stroke-linejoin="round" />
+            </svg>
+          </button>
+          <ul class="dropdown-menu" role="menu" aria-labelledby="profileBtn">
+            <li><a role="menuitem" href="/change-password">Change password</a></li>
+            <li><a role="menuitem" href="/settings">Settings</a></li>
+            <li class="divider" role="separator"></li>
+            <li><a role="menuitem" href="/logout" class="danger">Sign out</a></li>
+          </ul>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main class="page">
+
+    <!-- ============ 1. Header ============ -->
+    <div class="page-head help-head">
+      <div>
+        <h1>Help &amp; Admin Guide</h1>
+        <p class="sub">Everything you need to run attendance at a KARE ACM event.</p>
+      </div>
+      <div class="help-search-box">
+        <div class="help-search-wrap">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8" />
+            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+          </svg>
+          <input id="helpSearch" type="search" placeholder="Search the guide..." autocomplete="off"
+            aria-label="Search the guide" aria-expanded="false" aria-controls="searchDropdown">
+        </div>
+        <div class="search-dropdown" id="searchDropdown" role="listbox" hidden></div>
+      </div>
+    </div>
+
+    <!-- ============ A. TAKING ATTENDANCE ============ -->
+    <section class="card help-section-card" id="panel-taking" aria-labelledby="title-taking">
+      <div class="help-sec-title">
+        <span class="stat-icon sec-icon-blue" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M23 7l-7 5 7 5V7z" />
+            <rect x="1" y="5" width="15" height="14" rx="2" />
+          </svg>
+        </span>
+        <h2 id="title-taking">Taking attendance</h2>
+      </div>
+      <div class="help-panel active">
+        <div class="stepper-bar" role="tablist" aria-label="Taking attendance steps">
+          <button type="button" class="step-pill active" data-step="0"><span>1</span> Pick event &amp; session</button>
+          <button type="button" class="step-pill" data-step="1"><span>2</span> Turn on camera</button>
+          <button type="button" class="step-pill" data-step="2"><span>3</span> Start</button>
+          <button type="button" class="step-pill" data-step="3"><span>4</span> Pause when needed</button>
+          <button type="button" class="step-pill" data-step="4"><span>5</span> Stop</button>
+        </div>
+        <div class="stat-bar stepper-progress" aria-hidden="true"><span id="stepProgressBar" style="width: 20%"></span>
+        </div>
+
+        <div class="hub-grid">
+          <div class="step-detail">
+            <span class="pill ready" id="stepCounter">Step 1 of 5</span>
+            <h2 id="stepTitle">Pick event and session</h2>
+            <p class="step-instr" id="stepInstruction">Select the live event and current session from the top dropdowns.
+            </p>
+            <div class="step-chips" id="stepChips">
+              <span class="ui-chip">Event dropdown</span>
+              <span class="ui-chip">Session dropdown</span>
+            </div>
+            <div class="step-nav">
+              <button type="button" class="btn btn-outline btn-sm" id="stepBack" disabled>Back</button>
+              <button type="button" class="btn btn-primary btn-sm" id="stepNext">Next</button>
+            </div>
+          </div>
+
+          <div class="preview help-preview" aria-label="Camera panel preview">
+            <div class="preview-idle" id="camPreviewScreen">
+              <svg width="38" height="38" viewBox="0 0 48 48" aria-hidden="true">
+                <path
+                  d="M8 17V12a4 4 0 0 1 4-4h5M31 8h5a4 4 0 0 1 4 4v5M40 31v5a4 4 0 0 1-4 4h-5M17 40h-5a4 4 0 0 1-4-4v-5"
+                  fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+                <circle cx="24" cy="21" r="5" fill="none" stroke="currentColor" stroke-width="2.2" />
+                <path d="M15 34c1.5-4 5-6 9-6s7.5 2 9 6" fill="none" stroke="currentColor" stroke-width="2.2"
+                  stroke-linecap="round" />
+              </svg>
+              <span id="camPreviewLabel">Select event &amp; session above</span>
+              <button type="button" class="btn btn-primary btn-sm" id="previewTurnOn" tabindex="-1">Turn On
+                Camera</button>
+            </div>
+            <span class="status-chip" id="previewStatusChip" data-state="idle">Idle</span>
+            <div class="preview-controls-dock">
+              <span class="btn btn-primary btn-sm" id="previewStart">Start</span>
+              <span class="btn btn-outline btn-sm" id="previewPause">Pause</span>
+              <span class="btn btn-outline btn-sm" id="previewStop">Stop</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="tip-cards" aria-label="Camera tips">
+          <div class="tip-mini">
+            <span class="stat-icon" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            </span>
+            <div><strong>Eye level, 2 to 4 ft</strong><span>Keep the laptop camera steady.</span></div>
+          </div>
+          <div class="tip-mini">
+            <span class="stat-icon" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+                stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="5" />
+                <line x1="12" y1="1" x2="12" y2="3" />
+                <line x1="12" y1="21" x2="12" y2="23" />
+                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+                <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+              </svg>
+            </span>
+            <div><strong>Light in front of faces</strong><span>Avoid bright windows behind students.</span></div>
+          </div>
+          <div class="tip-mini">
+            <span class="stat-icon" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+                stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <polyline points="12 6 12 12 16 14" />
+              </svg>
+            </span>
+            <div><strong>Look at the lens for 1 to 2 seconds</strong><span>Pause briefly for a clean match.</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ B. MANAGING ATTENDANCE ============ -->
+    <section class="card help-section-card" id="panel-managing" aria-labelledby="title-managing">
+      <div class="help-sec-title">
+        <span class="stat-icon sec-icon-slate" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+            <circle cx="9" cy="7" r="4" />
+            <polyline points="16 11 18 13 22 9" />
+          </svg>
+        </span>
+        <h2 id="title-managing">Managing attendance</h2>
+      </div>
+      <div class="help-panel active">
+        <div class="tabs task-tabs" role="tablist" aria-label="Managing attendance tasks">
+          <button type="button" class="tab active" role="tab" aria-selected="true" data-task="pending">Review
+            pending</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-task="manual">Manual entry</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-task="walkin">Walk-ins</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-task="export">Export and
+            history</button>
+        </div>
+
+        <div class="hub-grid">
+          <div class="task-left">
+            <ol class="help-steps" id="taskSteps"></ol>
+            <div class="help-callout" id="taskCallout"></div>
+          </div>
+          <div class="task-right" id="taskPreview"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ C. TROUBLESHOOTING ============ -->
+    <section class="card help-section-card" id="panel-troubleshooting" aria-labelledby="title-troubleshooting">
+      <div class="help-sec-title">
+        <span class="stat-icon sec-icon-amber" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+            stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10" />
+            <line x1="12" y1="8" x2="12" y2="12" />
+            <line x1="12" y1="16" x2="12.01" y2="16" />
+          </svg>
+        </span>
+        <h2 id="title-troubleshooting">Troubleshooting</h2>
+      </div>
+      <div class="help-panel active">
+        <h3 class="ts-heading">What's going wrong?</h3>
+        <div class="symptom-grid" id="symptomGrid" role="listbox" aria-label="Common symptoms"></div>
+        <div class="symptom-result" id="symptomResult" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!-- ============ D. FAQ ============ -->
+    <section class="card help-section-card" id="panel-faq" aria-labelledby="title-faq">
+      <div class="help-sec-title">
+        <span class="stat-icon sec-icon-blue" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"
+            stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10" />
+            <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+            <line x1="12" y1="17" x2="12.01" y2="17" />
+          </svg>
+        </span>
+        <h2 id="title-faq">FAQ</h2>
+      </div>
+      <div class="help-panel active">
+        <div class="faq-controls">
+          <div class="tabs faq-tabs" id="faqTabs" role="tablist" aria-label="FAQ categories">
+            <button type="button" class="tab active" role="tab" aria-selected="true" data-cat="all">All</button>
+            <button type="button" class="tab" role="tab" aria-selected="false" data-cat="setup">Setup</button>
+            <button type="button" class="tab" role="tab" aria-selected="false" data-cat="attendance">Attendance</button>
+            <button type="button" class="tab" role="tab" aria-selected="false" data-cat="data">Data</button>
+          </div>
+          <input id="faqSearch" class="faq-search" type="search" placeholder="Filter questions..."
+            aria-label="Filter FAQ questions">
+        </div>
+        <div class="faq-list" id="faqList"></div>
+        <p class="faq-empty" id="faqEmpty" hidden>No questions match your filter.</p>
+      </div>
+    </section>
+
+    <!-- ============ 4. Footer Support Card ============ -->
+    <section class="card help-footer" id="supportCard" aria-label="Support">
+      <div>
+        <h2>Need more help?</h2>
+        <p class="sub">Reach the KARE ACM technical desk at <a href="mailto:kareacm@klu.ac.in">kareacm@klu.ac.in</a>.
+        </p>
+      </div>
+      <a class="btn btn-outline" href="mailto:kareacm@klu.ac.in?subject=Argus%20Support%20Request">Report an issue</a>
+    </section>
+
+  </main>
+
+  <script src="/static/js/cursor.js"></script>
+  <script src="/static/js/nav.js"></script>
+  <script src="/static/js/help.js"></script>
+  <script src="/static/js/profile.js"></script>
+</body>
+
+</html>

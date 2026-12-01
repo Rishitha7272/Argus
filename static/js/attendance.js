@@ -82,6 +82,8 @@
       name: r.name,
       dept: r.dept || "",
       year: r.year || "",
+      section: r.section || "",
+      phone: r.phone || "",
       email: r.email || "",
       photo: r.photo || ""
     }));
@@ -808,23 +810,15 @@
   /* ---------------- Registration data & web photo enrolment ---------------- */
   const regModal = $("#regModal");
   const regSheet = $("#regSheet");
-  const regPhotos = $("#regPhotos");
   const regSave = $("#regSave");
   const regError = $("#regError");
   let regOpener = null;
 
-  const IMG_RE = /\.(jpe?g|png|webp)$/i;
-  const SHEET_RE = /\.(xlsx|xls|csv)$/i;
-
-  function photoFiles() { return Array.from(regPhotos.files || []).filter((f) => IMG_RE.test(f.name)); }
+  const REG_FILE_RE = /\.(xlsx|xls|csv|numbers|pdf|doc|docx)$/i;
 
   function refreshReg() {
     const sheet = regSheet.files && regSheet.files[0];
-    const photos = photoFiles();
-    $("#regSheetName").textContent = sheet ? sheet.name : "Excel or CSV, no file chosen";
-    $("#regPhotosName").textContent = regPhotos.files && regPhotos.files.length
-      ? photos.length + " photo" + (photos.length === 1 ? "" : "s") + " found"
-      : "No folder chosen (optional)";
+    $("#regSheetName").textContent = sheet ? sheet.name : "Excel, CSV, Numbers, PDF, or Word";
     regSave.disabled = !sheet;
     regError.hidden = true;
   }
@@ -862,24 +856,21 @@
     }
   });
   regSheet.addEventListener("change", refreshReg);
-  regPhotos.addEventListener("change", refreshReg);
 
   $("#regForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const ev = activeEvent();
     if (!ev) return;
     const sheet = regSheet.files && regSheet.files[0];
-    const photos = photoFiles();
     let msg = "";
-    if (!sheet) msg = "Choose the registration sheet.";
-    else if (!SHEET_RE.test(sheet.name)) msg = "The sheet must be an Excel (.xlsx, .xls) or CSV file.";
+    if (!sheet) msg = "Choose a registration file.";
+    else if (!REG_FILE_RE.test(sheet.name)) msg = "Use .xlsx, .xls, .csv, .numbers, .pdf, .doc, or .docx.";
     regError.hidden = !msg;
     regError.textContent = msg;
     if (msg) return;
 
     const fd = new FormData();
     fd.append("file", sheet);
-    photos.forEach((p) => fd.append("photos", p, p.name));
 
     regSave.disabled = true;
     try {

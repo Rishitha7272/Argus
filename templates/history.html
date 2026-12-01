@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>History · Argus</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/css/attendance.css">
+  <link rel="stylesheet" href="/static/css/history.css">
+</head>
+<body data-role="admin">
+
+  <!-- Circle cursor (static/js/cursor.js) -->
+  <div class="cursor" id="cursor" aria-hidden="true"></div>
+
+  <!-- ============ Navigation ============ -->
+  <header class="nav">
+    <div class="nav-inner">
+      <a href="/attendance" class="brand" aria-label="Argus home">
+        <img src="/static/img/acm-logo.png" alt="KARE ACM Student Chapter" class="brand-logo"
+             onerror="this.style.display='none'">
+        <span class="wordmark">Argus</span>
+      </a>
+
+      <button class="nav-toggle" id="navToggle" aria-label="Open menu" aria-expanded="false" aria-controls="navLinks">
+        <span></span><span></span><span></span>
+      </button>
+
+      <nav class="nav-links" id="navLinks" aria-label="Main">
+        <span class="nav-pill" id="navPill" aria-hidden="true"></span>
+        <a href="/attendance" class="nav-link">Attendance</a>
+        <a href="/history" class="nav-link active" aria-current="page">History</a>
+        <a href="/help" class="nav-link">Help</a>
+
+        <div class="dropdown" id="profileMenu">
+          <button class="nav-link dropdown-toggle" id="profileBtn" aria-haspopup="true" aria-expanded="false">
+            Profile
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <ul class="dropdown-menu" role="menu" aria-labelledby="profileBtn">
+            <li><a role="menuitem" href="/change-password">Change password</a></li>
+            <li><a role="menuitem" href="/settings">Settings</a></li>
+            <li class="divider" role="separator"></li>
+            <li><a role="menuitem" href="/logout" class="danger">Sign out</a></li>
+          </ul>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main class="page">
+
+    <!-- ============ Sticky Page Header ============ -->
+    <div class="page-head history-sticky-head">
+      <div>
+        <h1>Event History</h1>
+        <p class="sub" id="historySummary">Permanent archive of conducted events and session attendance.</p>
+      </div>
+      <div class="head-right">
+        <a href="/attendance" class="btn btn-gradient-pill">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="m9 16 2 2 4-4"/></svg>
+          Live Attendance
+        </a>
+      </div>
+    </div>
+
+    <!-- ============ 1. Top Stat Cards (matching Attendance) ============ -->
+    <dl class="stats history-stats" aria-label="History summary">
+      <div class="stat stat--present">
+        <div class="stat-head">
+          <dt>Total events</dt>
+          <span class="stat-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          </span>
+        </div>
+        <div class="stat-val">
+          <dd id="statEvents">0</dd>
+          <span class="stat-pct">Permanent</span>
+        </div>
+        <div class="stat-bar" aria-hidden="true"><span id="barEvents" style="width: 100%"></span></div>
+      </div>
+
+      <div class="stat stat--present">
+        <div class="stat-head">
+          <dt>Total sessions</dt>
+          <span class="stat-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          </span>
+        </div>
+        <div class="stat-val">
+          <dd id="statSessions">0</dd>
+          <span class="stat-pct">Recorded</span>
+        </div>
+        <div class="stat-bar" aria-hidden="true"><span id="barSessions" style="width: 100%"></span></div>
+      </div>
+
+      <div class="stat stat--total">
+        <div class="stat-head">
+          <dt>Total registrations</dt>
+          <span class="stat-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          </span>
+        </div>
+        <div class="stat-val">
+          <dd id="statRegistered">0</dd>
+          <span class="stat-pct">Rostered</span>
+        </div>
+        <div class="stat-bar" aria-hidden="true"><span id="barRegistered" style="width: 100%"></span></div>
+      </div>
+
+      <div class="stat stat--overall">
+        <div class="stat-head">
+          <dt>Overall attendance</dt>
+          <span class="stat-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+          </span>
+        </div>
+        <div class="stat-val">
+          <dd id="statRate">0%</dd>
+          <span class="stat-pct" id="pctRate">Checked in</span>
+        </div>
+        <div class="stat-bar" aria-hidden="true"><span id="barRate" style="width: 0%"></span></div>
+      </div>
+    </dl>
+
+    <!-- ============ 2. Controls Row (Segmented Filter + Search + Date Range) ============ -->
+    <section class="history-controls-row" aria-label="Filter conducted events">
+      <div class="tabs history-seg" id="statusSeg" role="tablist" aria-label="Event status">
+        <button type="button" class="tab active" role="tab" aria-selected="true" data-filter="all">All</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-filter="live">Active</button>
+        <button type="button" class="tab" role="tab" aria-selected="false" data-filter="closed">Closed</button>
+      </div>
+
+      <div class="history-inputs">
+        <div class="search-wrap">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input id="historySearch" class="history-search" type="search" placeholder="Search event name…" aria-label="Search events">
+        </div>
+
+        <div class="date-range" aria-label="Date range filter">
+          <input id="dateFrom" type="date" aria-label="From date" title="From date">
+          <span class="date-sep" aria-hidden="true">–</span>
+          <input id="dateTo" type="date" aria-label="To date" title="To date">
+          <button type="button" class="btn-clear-date" id="clearDates" title="Clear dates" hidden>✕</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 3. Event Cards Grid (No Outer Wrapper Card) ============ -->
+    <section aria-label="Conducted events">
+      <div id="historyGrid" class="history-grid"></div>
+
+      <div id="historyEmpty" class="history-empty-state" hidden>
+        <div class="empty-icon" aria-hidden="true">
+          <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+        </div>
+        <strong id="historyEmptyTitle">No events match your search</strong>
+        <span id="historyEmptySub">Try clearing your search text, date range, or status filter.</span>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ============ Event Detail Side Drawer ============ -->
+  <div class="drawer-backdrop" id="detailBackdrop" hidden>
+    <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+      <div class="drawer-head">
+        <div class="drawer-head-main">
+          <div class="detail-title-row">
+            <h2 id="detailTitle">Event details</h2>
+            <span class="ev-status-pill" id="detailStatus" data-state="closed"><span class="dot"></span>Closed</span>
+            <span class="pill-archived" id="detailArchived" hidden>Removed from Manage</span>
+          </div>
+          <p class="drawer-meta" id="detailMeta">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+            <span id="detailMetaText">—</span>
+          </p>
+        </div>
+        <div class="drawer-head-actions">
+          <button type="button" class="btn btn-gradient-pill btn-sm" id="downloadAllBtn">
+            <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m0 0 3-3m-3 3L5 7M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            Export Excel
+          </button>
+          <button type="button" class="icon-btn" id="detailClose" aria-label="Close drawer">✕</button>
+        </div>
+      </div>
+
+      <!-- Segmented Session Tabs -->
+      <div class="drawer-sessions-bar">
+        <div class="tabs drawer-ses-tabs" id="detailSessions" role="tablist" aria-label="Sessions"></div>
+      </div>
+
+      <div class="drawer-body">
+        <!-- Scoped 4 Stat Cards (matching Attendance) -->
+        <dl class="stats drawer-stats" aria-label="Counters for this session">
+          <div class="stat stat--total">
+            <div class="stat-head">
+              <dt>Total registered</dt>
+              <span class="stat-icon" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              </span>
+            </div>
+            <div class="stat-val">
+              <dd id="dTotal">0</dd>
+              <span class="stat-pct">100% roster</span>
+            </div>
+            <div class="stat-bar" aria-hidden="true"><span id="dBarTotal" style="width: 100%"></span></div>
+          </div>
+
+          <div class="stat stat--present">
+            <div class="stat-head">
+              <dt>Attended</dt>
+              <span class="stat-icon" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+              </span>
+            </div>
+            <div class="stat-val">
+              <dd id="dPresent">0</dd>
+              <span class="stat-pct" id="dPctPresent">0% checked in</span>
+            </div>
+            <div class="stat-bar" aria-hidden="true"><span id="dBarPresent"></span></div>
+          </div>
+
+          <div class="stat stat--unsure">
+            <div class="stat-head">
+              <dt>Yet to be reviewed</dt>
+              <span class="stat-icon" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+              </span>
+            </div>
+            <div class="stat-val">
+              <dd id="dUnsure">0</dd>
+              <span class="stat-pct" id="dPctUnsure">0% pending</span>
+            </div>
+            <div class="stat-bar" aria-hidden="true"><span id="dBarUnsure"></span></div>
+          </div>
+
+          <div class="stat stat--absent">
+            <div class="stat-head">
+              <dt>Absent</dt>
+              <span class="stat-icon" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="17" y1="8" x2="22" y2="13"/><line x1="22" y1="8" x2="17" y2="13"/></svg>
+              </span>
+            </div>
+            <div class="stat-val">
+              <dd id="dAbsent">0</dd>
+              <span class="stat-pct" id="dPctAbsent">0% absent</span>
+            </div>
+            <div class="stat-bar" aria-hidden="true"><span id="dBarAbsent"></span></div>
+          </div>
+        </dl>
+
+        <!-- Recent check-ins timeline -->
+        <div class="recent-checkins drawer-recent" aria-label="Session check-ins timeline">
+          <div class="recent-head">
+            <h3>Check-in Timeline</h3>
+            <span class="recent-sub" id="drawerTimelineSub">Latest check-ins</span>
+          </div>
+          <ul class="recent-list" id="drawerTimeline">
+            <li class="recent-empty">No check-ins recorded in this session.</li>
+          </ul>
+        </div>
+
+        <!-- Student table filter controls -->
+        <div class="drawer-table-controls">
+          <div class="search-wrap drawer-search-wrap">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="drawerSearch" type="search" placeholder="Filter by student name or reg no…" aria-label="Filter students">
+          </div>
+          <select id="drawerStatusFilter" class="drawer-select" aria-label="Filter by attendance status">
+            <option value="all">All statuses</option>
+            <option value="present">Present</option>
+            <option value="unsure">Pending</option>
+            <option value="absent">Absent</option>
+          </select>
+        </div>
+
+        <!-- Students table -->
+        <div class="table-scroll detail-table-wrap">
+          <table class="table" id="detailTable">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Register no.</th>
+                <th>Check-in time</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+          <p id="detailEmpty" class="history-empty" hidden>No students match the current filter.</p>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <script src="/static/js/cursor.js"></script>
+  <script src="/static/js/nav.js"></script>
+  <script src="/static/js/history.js"></script>
+  <script src="/static/js/profile.js"></script>
+</body>
+</html>

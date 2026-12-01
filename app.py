@@ -1,6 +1,6 @@
 """Argus backend (FastAPI): login, sessions, events, roster, face recognition, attendance, export.
 Replaces server.py.  Run:  python app.py   ->  http://127.0.0.1:8000"""
-import base64, csv, hashlib, hmac, io, re, secrets, sqlite3, threading, time
+import base64, csv, hashlib, hmac, io, json, os, re, secrets, sqlite3, threading, time
 import asyncio
 from contextlib import closing
 from datetime import datetime
@@ -20,6 +20,28 @@ import config
 
 ROOT = Path(__file__).resolve().parent
 DB = config.DATA / 'argus.db'
+SETTINGS_FILE = config.DATA / 'settings.json'
+
+def apply_saved_settings():
+    if not SETTINGS_FILE.exists():
+        return
+    try:
+        s = json.loads(SETTINGS_FILE.read_text())
+        if 'match_threshold' in s:
+            config.MATCH_THRESHOLD = float(s['match_threshold'])
+        if 'margin' in s:
+            config.MARGIN = float(s['margin'])
+        if 'streak_needed' in s:
+            config.STREAK_NEEDED = int(s['streak_needed'])
+        if 'cooldown_sec' in s:
+            config.COOLDOWN_SEC = int(s['cooldown_sec'])
+        if 'det_size' in s and int(s['det_size']) in (320, 640):
+            sz = int(s['det_size'])
+            config.DET_SIZE = (sz, sz)
+    except Exception:
+        pass
+
+apply_saved_settings()
 
 # ---------- settings (.env written by make_password_hash.py) ----------
 def load_env():
@@ -63,9 +85,12 @@ async def security_headers(request: Request, call_next):
 # ---------- database ----------
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, name TEXT NOT NULL, date TEXT NOT NULL,
-  sessions INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'upcoming');
+  sessions INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'upcoming',
+  archived INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS roster(event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
-  reg TEXT NOT NULL, name TEXT NOT NULL, dept TEXT DEFAULT '', year TEXT DEFAULT '', email TEXT DEFAULT '',
+  reg TEXT NOT NULL, name TEXT NOT NULL, dept TEXT DEFAULT '', year TEXT DEFAULT '',
+  section TEXT DEFAULT '', phone TEXT DEFAULT '', email TEXT DEFAULT '',
+  team_no TEXT DEFAULT '',
   PRIMARY KEY(event_id, reg));
 CREATE TABLE IF NOT EXISTS attendance(event_id INTEGER NOT NULL, session INTEGER NOT NULL DEFAULT 0,
   reg TEXT NOT NULL, status TEXT NOT NULL, time TEXT NOT NULL, marked_by TEXT NOT NULL, reason TEXT DEFAULT '',
@@ -84,6 +109,16 @@ def db():
 with closing(db()) as _c:
     _c.execute('PRAGMA journal_mode=WAL')
     _c.executescript(SCHEMA)
+    _cols = {r['name'] for r in _c.execute('PRAGMA table_info(roster)').fetchall()}
+    if 'section' not in _cols:
+        _c.execute("ALTER TABLE roster ADD COLUMN section TEXT DEFAULT ''")
+    if 'phone' not in _cols:
+        _c.execute("ALTER TABLE roster ADD COLUMN phone TEXT DEFAULT ''")
+    if 'team_no' not in _cols:
+        _c.execute("ALTER TABLE roster ADD COLUMN team_no TEXT DEFAULT ''")
+    _ev_cols = {r['name'] for r in _c.execute('PRAGMA table_info(events)').fetchall()}
+    if 'archived' not in _ev_cols:
+        _c.execute("ALTER TABLE events ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
 
 def q(sql, *a):
     with closing(db()) as c:
@@ -106,6 +141,32 @@ def verify(password, stored):
         return hmac.compare_digest(calc, base64.b64decode(digest))
     except Exception:
         return False
+
+def hash_password(password: str) -> str:
+    salt = os.urandom(16)
+    digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1, dklen=32)
+    b64 = lambda b: base64.b64encode(b).decode()
+    return f'scrypt${b64(salt)}${b64(digest)}'
+
+def save_env_password(new_hash: str):
+    env_path = ROOT / '.env'
+    lines = env_path.read_text().splitlines() if env_path.exists() else []
+    updated, found = [], False
+    for line in lines:
+        if line.strip().startswith('ADMIN_PASSWORD_HASH='):
+            updated.append(f'ADMIN_PASSWORD_HASH={new_hash}')
+            found = True
+        else:
+            updated.append(line)
+    if not found:
+        if not any(l.strip().startswith('ADMIN_USER=') for l in updated):
+            updated.append(f'ADMIN_USER={ADMIN_USER}')
+        updated.append(f'ADMIN_PASSWORD_HASH={new_hash}')
+    env_path.write_text('\n'.join(updated) + '\n')
+    try:
+        os.chmod(env_path, 0o600)
+    except Exception:
+        pass
 
 def same_origin(request: Request):
     site = request.headers.get('sec-fetch-site')      # set by the browser, cannot be forged by page scripts
@@ -171,6 +232,62 @@ def logout(request: Request):
     resp.delete_cookie('argus_session', path='/')
     return resp
 
+class ChangePasswordBody(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+    repeat_password: str = Field(min_length=8, max_length=128)
+
+@app.post('/api/auth/change-password')
+async def change_password(body: ChangePasswordBody, request: Request, sid: str = Depends(guard)):
+    global ADMIN_HASH
+    ip = request.client.host if request.client else '-'
+    if body.new_password != body.repeat_password:
+        raise HTTPException(422, 'New passwords do not match')
+    ok = await run_in_threadpool(verify, body.current_password, ADMIN_HASH)
+    if not ok:
+        log('password_change_failed', 'wrong current password', ip)
+        raise HTTPException(403, 'Current password is incorrect')
+    new_hash = await run_in_threadpool(hash_password, body.new_password)
+    save_env_password(new_hash)
+    ADMIN_HASH = new_hash
+    log('password_changed', '', ip)
+    return {'ok': True}
+
+class SettingsBody(BaseModel):
+    match_threshold: float = Field(0.40, ge=0.20, le=0.75)
+    margin: float = Field(0.08, ge=0.01, le=0.25)
+    streak_needed: int = Field(3, ge=1, le=6)
+    cooldown_sec: int = Field(3, ge=1, le=15)
+    det_size: Literal[320, 640] = 640
+
+@app.get('/api/settings')
+def get_settings(sid: str = Depends(guard)):
+    return {
+        'admin_user': ADMIN_USER,
+        'match_threshold': config.MATCH_THRESHOLD,
+        'margin': config.MARGIN,
+        'streak_needed': config.STREAK_NEEDED,
+        'cooldown_sec': config.COOLDOWN_SEC,
+        'det_size': config.DET_SIZE[0],
+    }
+
+@app.post('/api/settings')
+def update_settings(body: SettingsBody, request: Request, sid: str = Depends(guard)):
+    config.MATCH_THRESHOLD = round(float(body.match_threshold), 2)
+    config.MARGIN = round(float(body.margin), 2)
+    config.STREAK_NEEDED = int(body.streak_needed)
+    config.COOLDOWN_SEC = int(body.cooldown_sec)
+    config.DET_SIZE = (int(body.det_size), int(body.det_size))
+    SETTINGS_FILE.write_text(json.dumps({
+        'match_threshold': config.MATCH_THRESHOLD,
+        'margin': config.MARGIN,
+        'streak_needed': config.STREAK_NEEDED,
+        'cooldown_sec': config.COOLDOWN_SEC,
+        'det_size': config.DET_SIZE[0],
+    }, indent=2))
+    log('settings_updated', f'thr={config.MATCH_THRESHOLD} det={config.DET_SIZE[0]}', request.client.host if request.client else '-')
+    return get_settings(sid)
+
 # ---------- pages ----------
 def page(name):
     return FileResponse(ROOT / 'templates' / name)
@@ -186,6 +303,24 @@ def login_page(request: Request):
 @app.get('/dashboard.html')
 def attendance_page(request: Request):
     return page('attendance.html') if session_id(request) else RedirectResponse('/', 303)
+
+@app.get('/history')
+@app.get('/history.html')
+def history_page(request: Request):
+    return page('history.html') if session_id(request) else RedirectResponse('/', 303)
+
+@app.get('/help')
+@app.get('/help.html')
+def help_page(request: Request):
+    return page('help.html') if session_id(request) else RedirectResponse('/', 303)
+
+@app.get('/change-password')
+def change_password_redirect(request: Request):
+    return RedirectResponse('/attendance#change-password', 303) if session_id(request) else RedirectResponse('/', 303)
+
+@app.get('/settings')
+def settings_redirect(request: Request):
+    return RedirectResponse('/attendance#settings', 303) if session_id(request) else RedirectResponse('/', 303)
 
 # ---------- helpers ----------
 REG_RE = re.compile(r'^[A-Z0-9]{4,20}$')
@@ -223,7 +358,35 @@ class NewEvent(BaseModel):
 def list_events(sid: str = Depends(guard)):
     return q('''SELECT e.*, (SELECT COUNT(*) FROM roster r WHERE r.event_id=e.id) AS registered,
                 (SELECT COUNT(DISTINCT a.reg) FROM attendance a WHERE a.event_id=e.id AND a.status='present') AS present
-                FROM events e ORDER BY e.date DESC, e.id DESC''')
+                FROM events e WHERE COALESCE(e.archived, 0) = 0 ORDER BY e.date DESC, e.id DESC''')
+
+@app.get('/api/history')
+def list_history(sid: str = Depends(guard)):
+    events_rows = q('''SELECT e.*,
+                       (SELECT COUNT(*) FROM roster r WHERE r.event_id=e.id) AS registered,
+                       (SELECT COUNT(DISTINCT a.reg) FROM attendance a WHERE a.event_id=e.id AND a.status='present') AS present,
+                       (SELECT COUNT(DISTINCT a.reg) FROM attendance a WHERE a.event_id=e.id AND a.status='absent') AS absent
+                       FROM events e
+                       ORDER BY e.date DESC, e.id DESC''')
+    for ev in events_rows:
+        ev['archived'] = bool(ev.get('archived', 0))
+        reg_total = ev['registered'] or 0
+        sessions_summary = []
+        for ses in range(ev['sessions']):
+            counts = q('''SELECT status, COUNT(*) AS n FROM attendance
+                          WHERE event_id=? AND session=? GROUP BY status''', ev['id'], ses)
+            cmap = {c['status']: c['n'] for c in counts}
+            p_cnt = cmap.get('present', 0)
+            a_cnt = cmap.get('absent', 0)
+            u_cnt = max(0, reg_total - p_cnt - a_cnt)
+            sessions_summary.append({
+                'session': ses + 1,
+                'present': p_cnt,
+                'absent': a_cnt,
+                'unsure': u_cnt,
+            })
+        ev['sessions_summary'] = sessions_summary
+    return events_rows
 
 @app.post('/api/events')
 def create_event(body: NewEvent, request: Request, sid: str = Depends(guard)):
@@ -253,40 +416,22 @@ def close_event(eid: int, request: Request, sid: str = Depends(guard)):
 @app.delete('/api/events/{eid}')
 def delete_event(eid: int, request: Request, sid: str = Depends(guard)):
     ev = event(eid)
-    x('DELETE FROM events WHERE id=?', eid)
-    log('event_deleted', f"{eid} {ev['name']}", request.client.host)
-    return {'deleted': eid}
+    x("UPDATE events SET archived=1, status='closed' WHERE id=?", eid)
+    log('event_archived', f"{eid} {ev['name']}", request.client.host)
+    return {'deleted': eid, 'archived': True}
 
-# ---------- registration (roster) ----------
-def parse_rows(name, data):
-    if name.endswith('.xlsx'):
-        import openpyxl
-        ws = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True).worksheets[0]
-        return [[clean(c) for c in r] for r in ws.iter_rows(values_only=True)]
-    return [[clean(c) for c in r] for r in csv.reader(io.StringIO(data.decode('utf-8-sig', 'replace')))]
+# ---------- registration (roster + embedded photos) ----------
+ALLOWED_REG_EXTS = ('.xlsx', '.xls', '.csv', '.numbers', '.pdf', '.doc', '.docx')
 
-def import_roster(eid, name, data):
-    rows = parse_rows(name, data)[:5001]
-    if len(rows) < 2:
-        raise HTTPException(422, 'The file has no data rows')
-    H = [h.lower() for h in rows[0]]
-    col = lambda *keys: next((i for i, h in enumerate(H) if any(k in h for k in keys)), -1)
-    ri, ni, di, yi, ei = col('reg', 'roll'), col('name'), col('dept', 'department', 'section'), col('year'), col('mail')
-    if ri < 0 or ni < 0:
-        raise HTTPException(422, 'The file needs a register number column and a name column')
-    pick = lambda r, i: (r[i] if 0 <= i < len(r) else '')[:120]
-    ok = skipped = 0
-    for r in rows[1:]:
-        reg = re.sub(r'\s+', '', pick(r, ri)).upper()
-        nm = pick(r, ni)
-        if not REG_RE.match(reg) or not nm:
-            skipped += 1
-            continue
-        x('''INSERT INTO roster(event_id,reg,name,dept,year,email) VALUES(?,?,?,?,?,?)
+def import_roster_records(eid, records):
+    ok = 0
+    for rec in records:
+        x('''INSERT INTO roster(event_id,reg,name,dept,year,section,phone,email,team_no) VALUES(?,?,?,?,?,?,?,?,?)
              ON CONFLICT(event_id,reg) DO UPDATE SET name=excluded.name, dept=excluded.dept,
-             year=excluded.year, email=excluded.email''', eid, reg, nm, pick(r, di), pick(r, yi), pick(r, ei))
+             year=excluded.year, section=excluded.section, phone=excluded.phone, email=excluded.email, team_no=excluded.team_no''',
+          eid, rec['reg'], rec['name'], rec['dept'], rec['year'], rec['section'], rec['phone'], rec['email'], rec.get('team_no', ''))
         ok += 1
-    return ok, skipped
+    return ok
 
 def check_photo_quality(img):
     if img is None or img.size == 0:
@@ -377,35 +522,31 @@ async def registration(
     eid: int,
     request: Request,
     file: UploadFile = File(...),
-    photos: list[UploadFile] = File(default=[]),
     sid: str = Depends(guard),
 ):
     event(eid)
     name = (file.filename or '').lower()
-    if not name.endswith(('.csv', '.xlsx')):
-        raise HTTPException(415, 'Upload a .csv or .xlsx file')
-    data = await file.read(5_000_001)
-    if len(data) > 5_000_000:
-        raise HTTPException(413, 'File too large (limit 5 MB)')
-    ok, skipped = await run_in_threadpool(import_roster, eid, name, data)
+    if not name.endswith(ALLOWED_REG_EXTS):
+        raise HTTPException(415, 'Upload a .xlsx, .xls, .csv, .numbers, .pdf, .doc, or .docx file')
+    data = await file.read(25_000_001)
+    if len(data) > 25_000_000:
+        raise HTTPException(413, 'File too large (limit 25 MB)')
 
-    photo_items = []
-    for ph in photos[:500]:
-        if not ph.filename:
-            continue
-        raw = await ph.read(5_000_001)
-        if len(raw) > 5_000_000:
-            continue
-        photo_items.append((ph.filename, raw))
+    from roster_parser import parse_registration_file
+    try:
+        records, photo_items = await run_in_threadpool(parse_registration_file, name, data)
+    except ValueError as err:
+        raise HTTPException(422, str(err))
 
+    ok = await run_in_threadpool(import_roster_records, eid, records)
     enrolled, rejected, duplicates = (0, [], [])
     if photo_items:
         enrolled, rejected, duplicates = await run_in_threadpool(enroll_uploaded_photos, eid, photo_items)
 
-    log('roster_imported', f'{eid} rows={ok} skipped={skipped} photos_enrolled={enrolled} rejected={len(rejected)}', request.client.host)
+    log('roster_imported', f'{eid} rows={ok} photos_enrolled={enrolled} rejected={len(rejected)}', request.client.host)
     return {
         'imported': ok,
-        'skipped': skipped,
+        'skipped': 0,
         'total': q('SELECT COUNT(*) AS n FROM roster WHERE event_id=?', eid)[0]['n'],
         'enrolled': enrolled,
         'rejected': rejected[:30],
@@ -532,7 +673,7 @@ def lookup(eid: int, reg: str, session: int = 0, sid: str = Depends(guard)):
     reg = reg.strip().upper()
     if not REG_RE.match(reg):
         raise HTTPException(422, 'Invalid register number')
-    r = q('SELECT reg,name,dept,year,email FROM roster WHERE event_id=? AND reg=?', eid, reg)
+    r = q('SELECT reg,name,dept,year,section,phone,email,team_no FROM roster WHERE event_id=? AND reg=?', eid, reg)
     if not r:
         raise HTTPException(404, 'Not registered for this event')
     a = q('SELECT status,time FROM attendance WHERE event_id=? AND session=? AND reg=?', eid, session, reg)
@@ -545,7 +686,8 @@ def lookup(eid: int, reg: str, session: int = 0, sid: str = Depends(guard)):
 @app.get('/api/events/{eid}/attendance')
 def attendance(eid: int, session: int = 0, sid: str = Depends(guard)):
     event(eid)
-    rows = q('''SELECT r.reg, r.name, r.dept, r.year, r.email, COALESCE(a.status,'unsure') AS status,
+    rows = q('''SELECT r.reg, r.name, r.dept, r.year, r.section, r.phone, r.email, r.team_no,
+                COALESCE(a.status,'unsure') AS status,
                 COALESCE(a.time,'') AS time, COALESCE(a.marked_by,'') AS marked_by, COALESCE(a.reason,'') AS reason
                 FROM roster r LEFT JOIN attendance a ON a.event_id=r.event_id AND a.reg=r.reg AND a.session=?
                 WHERE r.event_id=? ORDER BY r.reg''', session, eid)
@@ -634,10 +776,17 @@ def export(eid: int, request: Request, sid: str = Depends(guard)):
     e = event(eid)
     out = io.StringIO()
     w = csv.writer(out)
-    w.writerow(['Register no', 'Name', 'Dept', 'Year', 'Email', 'Session', 'Status', 'Time', 'Marked by', 'Reason'])
+    w.writerow(['Name', 'Register number', 'Year', 'Department', 'Section', 'Phone number', 'E mail id', 'Team no', 'Session', 'Status', 'Time', 'Marked by', 'Reason'])
+    def _team_key(r):
+        t = (r.get('team_no') or '').strip()
+        if not t:
+            return (1, [], r['reg'])
+        parts = [(0, int(p)) if p.isdigit() else (1, p.lower()) for p in re.split(r'(\d+)', t) if p]
+        return (0, parts, r['reg'])
     for ses in range(e['sessions']):
-        for r in attendance(eid, ses, sid):
-            w.writerow([safe(v) for v in (r['reg'], r['name'], r['dept'], r['year'], r['email'], ses + 1,
+        for r in sorted(attendance(eid, ses, sid), key=_team_key):
+            w.writerow([safe(v) for v in (r['name'], r['reg'], r['year'], r['dept'], r['section'], r['phone'], r['email'],
+                                          r.get('team_no', ''), ses + 1,
                                           r['status'].capitalize(), r['time'], r['by'], r['reason'])])
     log('export', eid, request.client.host)
     fname = re.sub(r'[^a-z0-9]+', '-', e['name'].lower()).strip('-') or 'event'

@@ -308,20 +308,11 @@
 
       <form id="regForm" novalidate>
         <div class="field">
-          <span class="label-text">Registration sheet</span>
+          <span class="label-text">Registration file</span>
           <label class="file-pick" for="regSheet">
-            <input id="regSheet" type="file" accept=".xlsx,.xls,.csv">
+            <input id="regSheet" type="file" accept=".xlsx,.xls,.csv,.numbers,.pdf,.doc,.docx">
             <span class="file-btn">Choose file</span>
-            <span class="file-name" id="regSheetName">Excel or CSV, no file chosen</span>
-          </label>
-        </div>
-
-        <div class="field">
-          <span class="label-text">Photo folder</span>
-          <label class="file-pick" for="regPhotos">
-            <input id="regPhotos" type="file" webkitdirectory multiple>
-            <span class="file-btn">Choose folder</span>
-            <span class="file-name" id="regPhotosName">No folder chosen</span>
+            <span class="file-name" id="regSheetName">Excel, CSV, Numbers, PDF, or Word</span>
           </label>
         </div>
 
@@ -340,6 +331,7 @@
   <script src="/static/js/cursor.js"></script>
   <script src="/static/js/nav.js"></script>
   <script src="/static/js/attendance.js"></script>
+  <script src="/static/js/profile.js"></script>
   <script src="/static/js/buttons.js" defer></script>
 </body>
 </html>
