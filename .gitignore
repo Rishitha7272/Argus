@@ -13,3 +13,6 @@ data/photo_map.csv
 data/photo_report.csv
 data/rename_report.csv
 data/manual_matches.csv
+.env
+.DS_Store
+data/
