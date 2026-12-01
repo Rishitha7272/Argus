@@ -14,7 +14,7 @@ import pandas as pd
 import config
 from face_engine import get_app, get_faces
 
-RAW = config.DATA / 'raw_uploads'
+RAW = config.RAW_UPLOADS
 MAP = config.DATA / 'photo_map.csv'
 REPORT = config.DATA / 'photo_report.csv'
 

@@ -19,8 +19,8 @@ from starlette.concurrency import run_in_threadpool
 import config
 
 ROOT = Path(__file__).resolve().parent
-DB = config.DATA / 'argus.db'
-SETTINGS_FILE = config.DATA / 'settings.json'
+DB = config.DB_FILE
+SETTINGS_FILE = config.SETTINGS_FILE
 
 def apply_saved_settings():
     if not SETTINGS_FILE.exists():

@@ -548,10 +548,14 @@
         const status = cells[2].textContent.trim();
         const time = cells[3].textContent.trim();
         const lower = status.toLowerCase();
-        if (lower === "present" || lower === "unsure") {
-          items.push({ reg: reg, name: name, status: lower, time: time || "Just now" });
+        const hasTime = time && time !== "–" && time !== "-";
+        if (hasTime && (lower === "present" || lower === "unsure" || lower === "yet to be reviewed")) {
+          items.push({ reg: reg, name: name, status: lower === "present" ? "present" : "unsure", time: time });
         }
       }
+      items.sort(function (a, b) {
+        return b.time.localeCompare(a.time);
+      });
       const recent = items.slice(0, 3);
       list.textContent = "";
       if (!recent.length) {

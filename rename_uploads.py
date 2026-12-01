@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 import config
 
-RAW = config.DATA / 'raw_uploads'
+RAW = config.RAW_UPLOADS
 ORIGINALS = RAW / '_originals'
 MAP = config.DATA / 'photo_map.csv'
 MANUAL = config.DATA / 'manual_matches.csv'
