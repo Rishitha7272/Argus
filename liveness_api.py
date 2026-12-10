@@ -12,13 +12,15 @@ from liveness import STEPS, check_liveness, new_challenge
 
 MAX_FRAMES_PER_STEP = 4
 MAX_FRAME_BYTES = 1_500_000
-MAX_ATTEMPTS = 3                       # per student, event and session
 
 
 def register(app, h):
     guard, event, q, log = h['guard'], h['event'], h['q'], h['log']
     upsert_attendance, REG_RE = h['upsert_attendance'], h['REG_RE']
-    attempts = {}
+
+    # Face marking must go through the liveness check: remove the old no-liveness scan route.
+    app.router.routes[:] = [r for r in app.router.routes
+                            if getattr(r, 'path', '') != '/api/events/{eid}/recognize']
 
     def live_event(eid, session):
         e = event(eid)
@@ -51,11 +53,8 @@ def register(app, h):
         s = student(eid, body.reg)
         if already_present(eid, body.session, s['reg']):
             return {'status': 'already', 'name': s['name']}
-        n = attempts.get((eid, body.session, s['reg']), 0)
-        if n >= MAX_ATTEMPTS:
-            raise HTTPException(429, 'Too many attempts. Ask an admin to mark you manually.')
         ch = new_challenge(s['reg'], f'{eid}/{body.session}')
-        return {'status': 'challenge', 'name': s['name'], 'attempts_left': MAX_ATTEMPTS - n, **ch}
+        return {'status': 'challenge', 'name': s['name'], **ch}
 
     @app.post('/api/events/{eid}/liveness/finish')
     async def liveness_finish(eid: int, request: Request, sid: str = Depends(guard)):
@@ -83,15 +82,12 @@ def register(app, h):
                         img = cv2.resize(img, None, fx=k, fy=k)
                     imgs.append(img)
             frames[name] = imgs
-        key = (eid, session, s['reg'])
-        attempts[key] = attempts.get(key, 0) + 1
         t0 = time.time()
         res = await run_in_threadpool(check_liveness, token, s['reg'], frames, f'{eid}/{session}')
         ip = request.client.host if request.client else '-'
         if not res['ok']:
             log('liveness_failed', f"{eid}/{session} {s['reg']} {res['reason']}", ip)
-            return {'status': 'failed', 'reason': res['reason'], 'name': s['name'],
-                    'attempts_left': max(0, MAX_ATTEMPTS - attempts[key])}
+            return {'status': 'failed', 'reason': res['reason'], 'name': s['name']}
         if already_present(eid, session, s['reg']):
             return {'status': 'already', 'name': s['name']}
         upsert_attendance(eid, session, s['reg'], 'present', 'Face+Liveness')

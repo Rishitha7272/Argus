@@ -20,3 +20,7 @@
 .liv-result.present { background: var(--present-bg); color: var(--present); }
 .liv-result.already { background: var(--unsure-bg); color: var(--unsure); }
 .liv-result.failed { background: var(--absent-bg); color: var(--absent); }
+
+/* Face marking now always goes through Give attendance (with liveness). */
+#panelFace .controls, #panelFace #btnTurnOnCam, #panelFace #scanStatus { display: none !important; }
+#panelFace .preview-idle span::after { content: " - enter a register number above"; }

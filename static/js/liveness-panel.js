@@ -99,19 +99,22 @@
   async function run(e) {
     e.preventDefault();
     if (busy) return;
-    if (chip && chip.dataset.state && chip.dataset.state !== "idle") return toast("Stop the camera scan first.");
     const reg = regInput.value.trim().toUpperCase();
     if (!/^[A-Z0-9]{4,20}$/.test(reg)) { regInput.focus(); return toast("Enter a valid register number."); }
 
+    let failed = false;
     busy = true; btn.disabled = true; resultEl.hidden = true; stepsEl.innerHTML = "";
     try {
-      const ev = await liveEvent();
-      if (!ev) throw new Error("No event is live. Open an event first.");
+      // Use exactly the event and session shown in the dropdowns above the camera.
+      const ev = (window.Argus && window.Argus.event) ? window.Argus.event() : await liveEvent();
+      if (!ev) throw new Error("Choose an event in the dropdown first.");
+      if (ev.status !== "live") throw new Error(`"${ev.name}" is not live. Open it in Manage events first.`);
       const session = currentSession();
+      const where = `${ev.name}, session ${session + 1}`;
       const start = await api(`/events/${ev.id}/liveness/start`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reg, session }),
       });
-      if (start.status === "already") { show("already", `${start.name} is already marked present.`); return; }
+      if (start.status === "already") { show("already", `${start.name} is already marked present (${where}).`); if (window.Argus && window.Argus.reload) window.Argus.reload(); return; }
 
       beep();                                   // unlocks sound on phones; must follow the tap
       await openCamera();
@@ -144,23 +147,29 @@
       say("Checking…");
       const res = await api(`/events/${ev.id}/liveness/finish`, { method: "POST", body: fd });
       if (res.status === "present") {
-        show("present", `${res.name} marked present.`);
+        show("present", `${res.name} marked present (${where}).`);
         regInput.value = "";
         if (window.Argus && window.Argus.reload) window.Argus.reload();
       } else if (res.status === "already") {
-        show("already", `${res.name} is already marked present.`);
+        show("already", `${res.name} is already marked present (${where}).`);
+        if (window.Argus && window.Argus.reload) window.Argus.reload();
       } else {
-        show("failed", "Not marked.", `${res.reason} Attempts left: ${res.attempts_left}.`);
+        show("failed", "Not marked. Try again.", res.reason);
+        failed = true;
       }
     } catch (err) {
-      if (err.message !== "Signed out") show("failed", "Not marked.", err.name === "NotAllowedError"
+      failed = true;
+      if (err.message !== "Signed out") show("failed", "Not marked. Try again.", err.name === "NotAllowedError"
         ? "Camera permission was blocked. Allow camera access and try again." : err.message);
     } finally {
       closeCamera(); say(""); countEl.textContent = "";
-      busy = false; btn.disabled = false; regInput.focus();
+      busy = false; btn.disabled = false;
+      btn.textContent = failed ? "Try again" : "Give attendance";
+      regInput.focus();
     }
   }
 
   form.addEventListener("submit", run);
+  regInput.addEventListener("input", () => { btn.textContent = "Give attendance"; });
   window.addEventListener("pagehide", closeCamera);
 })();

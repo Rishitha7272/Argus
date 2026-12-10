@@ -16,7 +16,6 @@ STEPS = ('front', 'left', 'right', 'blink1', 'blink2')
 CHALLENGE_TTL = 120                     # seconds a challenge stays valid
 FRONT_MAX_YAW = 15                      # degrees: "looking straight"
 TURN_MIN_YAW = 20                       # degrees: a real head turn
-YAW_LEFT_SIGN = getattr(config, 'YAW_LEFT_SIGN', 1)   # set YAW_LEFT_SIGN = -1 in config.py if left/right are swapped
 BLINK_RATIO = getattr(config, 'BLINK_RATIO', 0.6)     # closed eye must be below 60% of the open eye
 TURN_THRESHOLD = THRESHOLD - 0.10       # turned faces match a little lower
 
@@ -94,8 +93,8 @@ def check_liveness(token, reg, frames, key=''):
 
     scores = {
         'front': lambda m: -abs(m['yaw'] or 99),
-        'left': lambda m: YAW_LEFT_SIGN * (m['yaw'] or 0),
-        'right': lambda m: -YAW_LEFT_SIGN * (m['yaw'] or 0),
+        'left': lambda m: abs(m['yaw'] or 0),
+        'right': lambda m: abs(m['yaw'] or 0),
         'blink1': lambda m: -(m['eye'] if m['eye'] is not None else 9),
         'blink2': lambda m: -(m['eye'] if m['eye'] is not None else 9),
     }
@@ -117,10 +116,13 @@ def check_liveness(token, reg, frames, key=''):
             return {'ok': False, 'reason': 'Face does not match this student.', 'details': d}
     if d['front']['yaw'] is None or abs(d['front']['yaw']) > FRONT_MAX_YAW:
         return {'ok': False, 'reason': 'Look straight at the camera at the start.', 'details': d}
-    if scores['left'](d['left']) < TURN_MIN_YAW:
-        return {'ok': False, 'reason': 'Turn your head further LEFT.', 'details': d}
-    if scores['right'](d['right']) < TURN_MIN_YAW:
-        return {'ok': False, 'reason': 'Turn your head further RIGHT.', 'details': d}
+    yl, yr = d['left']['yaw'] or 0, d['right']['yaw'] or 0
+    if abs(yl) < TURN_MIN_YAW:
+        return {'ok': False, 'reason': 'Turn your head further when asked to turn LEFT.', 'details': d}
+    if abs(yr) < TURN_MIN_YAW:
+        return {'ok': False, 'reason': 'Turn your head further when asked to turn RIGHT.', 'details': d}
+    if (yl > 0) == (yr > 0):
+        return {'ok': False, 'reason': 'Turn LEFT and RIGHT in opposite directions.', 'details': d}
     open_eye = d['front']['eye']
     for name in ('blink1', 'blink2'):
         if open_eye is None or d[name]['eye'] is None or d[name]['eye'] > BLINK_RATIO * open_eye:

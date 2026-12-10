@@ -128,7 +128,7 @@
   /* Hook for external triggers: Argus.mark("99230041003", "present", "Admin", "Reason") */
   window.Argus.reload = async () => { await loadAttendance(); renderData(); renderLive(); };
   window.Argus.session = () => state.session;
-
+  window.Argus.event = () => activeEvent();
   /* ---------------- Helpers ---------------- */
   const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
