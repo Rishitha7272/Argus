@@ -792,6 +792,9 @@ def export(eid: int, request: Request, sid: str = Depends(guard)):
     fname = re.sub(r'[^a-z0-9]+', '-', e['name'].lower()).strip('-') or 'event'
     return Response(out.getvalue(), media_type='text/csv',
                     headers={'Content-Disposition': f'attachment; filename="{fname}-attendance.csv"'})
+# ---------- step 2: liveness page and API ----------
+import liveness_api
+liveness_api.register(app, globals())
 
 if __name__ == '__main__':
     import uvicorn

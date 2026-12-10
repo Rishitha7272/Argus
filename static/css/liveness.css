@@ -1,0 +1,22 @@
+/* Liveness check inside the Face recognition panel */
+.liv-bar { margin-bottom: 14px; }
+.liv-bar label { display: block; margin-bottom: 6px; font-weight: 600; font-size: .9rem; color: var(--ink); }
+.liv-bar .hint { margin: 8px 0 0; }
+.preview .liv-oval { position: absolute; left: 50%; top: 47%; width: 42%; height: 68%; transform: translate(-50%, -50%);
+  border: 3px dashed rgba(255, 255, 255, .75); border-radius: 50%; pointer-events: none; display: none; z-index: 2; }
+.preview.liv-busy .liv-oval { display: block; border-style: solid; border-color: var(--primary); }
+.preview .liv-count { position: absolute; inset: 0; display: grid; place-items: center; font-size: 4.5rem; font-weight: 800;
+  color: #fff; text-shadow: 0 4px 24px rgba(0, 0, 0, .45); pointer-events: none; z-index: 3; }
+.preview .liv-prompt { position: absolute; left: 12px; right: 12px; bottom: 12px; padding: 11px 14px; border-radius: 14px;
+  background: rgba(9, 64, 103, .82); color: #fff; font-weight: 700; font-size: 1.05rem; text-align: center; z-index: 3; }
+.liv-steps { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 12px 0 0; padding: 0; }
+.liv-steps:empty { display: none; }
+.liv-steps li { padding: 5px 12px; border-radius: 999px; background: var(--primary-50); color: var(--muted);
+  font-size: .82rem; font-weight: 600; border: 1px solid var(--line); }
+.liv-steps li.now { background: var(--primary); color: #fff; border-color: var(--primary); }
+.liv-steps li.done { background: var(--present-bg); color: var(--present); border-color: transparent; }
+.liv-result { margin-top: 12px; padding: 14px 16px; border-radius: 16px; font-weight: 700; }
+.liv-result small { display: block; margin-top: 4px; font-weight: 500; }
+.liv-result.present { background: var(--present-bg); color: var(--present); }
+.liv-result.already { background: var(--unsure-bg); color: var(--unsure); }
+.liv-result.failed { background: var(--absent-bg); color: var(--absent); }

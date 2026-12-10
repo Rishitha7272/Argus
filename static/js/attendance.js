@@ -126,7 +126,8 @@
   }
 
   /* Hook for external triggers: Argus.mark("99230041003", "present", "Admin", "Reason") */
-  window.Argus = { mark: (reg, status, by, reason) => mark(reg, status, by || "Admin", reason || "") };
+  window.Argus.reload = async () => { await loadAttendance(); renderData(); renderLive(); };
+  window.Argus.session = () => state.session;
 
   /* ---------------- Helpers ---------------- */
   const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));

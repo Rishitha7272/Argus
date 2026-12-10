@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/css/attendance.css">
+  <link rel="stylesheet" href="/static/css/liveness.css">
 </head>
 <!-- data-role is "admin" or "volunteer". Set it from the logged-in user in Flask. -->
 <body data-role="admin">
@@ -20,7 +21,7 @@
     <div class="nav-inner">
       <a href="/attendance" class="brand" aria-label="Argus home">
         <img src="/static/img/acm-logo.png" alt="KARE ACM Student Chapter" class="brand-logo"
-             onerror="this.style.display='none'">
+         >
         <span class="wordmark">Argus</span>
       </a>
 
@@ -142,6 +143,14 @@
       <div class="panel" id="panelFace" role="tabpanel" aria-labelledby="tabFace">
         <div class="scan-grid">
           <div class="scan">
+            <form class="liv-bar" id="livForm" autocomplete="off" novalidate>
+              <label for="livReg">Register number</label>
+              <div class="input-btn">
+                <input id="livReg" type="text" maxlength="20" placeholder="e.g. 9924051005" aria-describedby="livHint">
+                <button type="submit" class="btn btn-primary" id="livBtn">Give attendance</button>
+              </div>
+              <p class="hint" id="livHint">Look straight, turn left, turn right and close your eyes twice when asked. Keep your eyes closed until the beep.</p>
+            </form>
             <div class="preview" id="preview">
               <video id="video" autoplay playsinline muted></video>
               <div class="preview-idle" id="previewIdle">
@@ -150,7 +159,12 @@
                 <button type="button" class="btn btn-primary btn-sm preview-cta" id="btnTurnOnCam">Turn On Camera</button>
               </div>
               <span class="status-chip" id="scanStatus" data-state="idle">Idle</span>
+              <div class="liv-oval" aria-hidden="true"></div>
+              <div class="liv-count" id="livCount" aria-hidden="true"></div>
+              <div class="liv-prompt" id="livPrompt" aria-live="assertive" hidden></div>
             </div>
+            <ol class="liv-steps" id="livSteps" aria-label="Liveness steps"></ol>
+            <div class="liv-result" id="livResult" aria-live="polite" hidden></div>
             <div class="controls">
               <button class="btn btn-primary btn-lg" id="btnStart">Start</button>
               <button class="btn btn-outline btn-lg" id="btnPause" disabled>Pause</button>
@@ -331,7 +345,7 @@
   <script src="/static/js/cursor.js"></script>
   <script src="/static/js/nav.js"></script>
   <script src="/static/js/attendance.js"></script>
-  <script src="/static/js/profile.js"></script>
+  <script src="/static/js/liveness-panel.js"></script>
   <script src="/static/js/buttons.js" defer></script>
 </body>
 </html>
