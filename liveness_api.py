@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from liveness import STEPS, check_liveness, new_challenge
+from window_api import require_open
 
 MAX_FRAMES_PER_STEP = 4
 MAX_FRAME_BYTES = 1_500_000
@@ -50,6 +51,7 @@ def register(app, h):
     @app.post('/api/events/{eid}/liveness/start')
     def liveness_start(eid: int, body: Start, sid: str = Depends(guard)):
         live_event(eid, body.session)
+        require_open(eid, body.session)
         s = student(eid, body.reg)
         if already_present(eid, body.session, s['reg']):
             return {'status': 'already', 'name': s['name']}
@@ -66,6 +68,7 @@ def register(app, h):
         except ValueError:
             raise HTTPException(422, 'Invalid session.')
         live_event(eid, session)
+        require_open(eid, session, finishing=True)
         s = student(eid, str(form.get('reg', '')))
         token = str(form.get('token', ''))[:64]
         frames = {}

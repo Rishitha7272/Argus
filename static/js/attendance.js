@@ -126,6 +126,8 @@
   }
 
   /* Hook for external triggers: Argus.mark("99230041003", "present", "Admin", "Reason") */
+  window.Argus = window.Argus || {};
+  window.Argus.mark = (reg, status, by, reason) => mark(reg, status, by || "Admin", reason || "");
   window.Argus.reload = async () => { await loadAttendance(); renderData(); renderLive(); };
   window.Argus.session = () => state.session;
   window.Argus.event = () => activeEvent();

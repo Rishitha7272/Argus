@@ -99,6 +99,7 @@
   async function run(e) {
     e.preventDefault();
     if (busy) return;
+    if (form.dataset.win === "closed") return toast("Attendance is closed right now.");
     const reg = regInput.value.trim().toUpperCase();
     if (!/^[A-Z0-9]{4,20}$/.test(reg)) { regInput.focus(); return toast("Enter a valid register number."); }
 
@@ -163,7 +164,7 @@
         ? "Camera permission was blocked. Allow camera access and try again." : err.message);
     } finally {
       closeCamera(); say(""); countEl.textContent = "";
-      busy = false; btn.disabled = false;
+      busy = false; btn.disabled = form.dataset.win === "closed";
       btn.textContent = failed ? "Try again" : "Give attendance";
       regInput.focus();
     }

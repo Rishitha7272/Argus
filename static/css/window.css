@@ -1,0 +1,19 @@
+/* Step 3: attendance time window box */
+.win { margin-bottom: 16px; padding: 14px 16px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--primary-50); }
+.win-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; color: var(--ink); }
+.win-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--secondary); flex: none; }
+.win[data-state="open"] { background: var(--present-bg); border-color: transparent; }
+.win[data-state="open"] .win-dot { background: var(--present); box-shadow: 0 0 0 4px rgba(46, 158, 107, .18); }
+.win[data-state="upcoming"] { background: var(--unsure-bg); border-color: transparent; }
+.win[data-state="upcoming"] .win-dot { background: var(--unsure); }
+.win[data-state="ended"] .win-dot, .win[data-state="not_set"] .win-dot { background: var(--absent); }
+.win-timer { margin-left: auto; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--muted); }
+.win[data-state="open"] .win-timer { color: var(--present); }
+.win-row { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+.win-row + .win-row { margin-top: 10px; align-items: center; }
+.win-row label { margin: 0; align-content: start; display: grid; gap: 4px; font-size: .8rem; font-weight: 600; color: var(--muted); flex: 1 1 180px; }
+.win input, .win select { padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; font: inherit; color: var(--ink); background: #fff; }
+.win select { width: auto; }
+.win-unit { color: var(--muted); font-size: .9rem; }
+.win .btn-danger { margin-left: auto; }
+.win .btn:disabled { opacity: .45; cursor: not-allowed; }
