@@ -34,6 +34,23 @@ python app.py
 ```
 Open `http://127.0.0.1:8000`.
 
+### Phones on the college Wi-Fi (HTTPS)
+Phone browsers only allow the camera on `https://` pages, so make a certificate once:
+```bash
+python make_cert.py
+python app.py
+```
+The server then listens on the Wi-Fi at `https://<laptop Wi-Fi IP>:8443` (it prints the address).
+The certificate is self-signed, so each phone shows a "not private" warning the first time:
+tap **Advanced → Proceed** (Chrome) or **Show Details → visit this website** (Safari).
+Run `python make_cert.py` again if the laptop's Wi-Fi address changes.
+Settings (in `.env` or the environment): `HTTPS=false` turns HTTPS off, `PORT`, `HOST`.
+
+### Student check-in from Upstride
+Students give attendance on the Upstride website, which sends signed passes and photos to Argus
+through a Cloudflare Tunnel. Argus stays admin-only. Setup, code for Upstride and testing:
+[docs/upstride/README.md](docs/upstride/README.md).
+
 ### Production (Gunicorn)
 ```bash
 gunicorn -k uvicorn.workers.UvicornWorker app:app --bind 0.0.0.0:8000

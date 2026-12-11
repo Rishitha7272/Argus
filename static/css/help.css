@@ -453,7 +453,6 @@
 
 .symptom-chip:hover {
   background: var(--primary-50);
-  transform: translateY(-1px);
 }
 
 .symptom-chip.active {

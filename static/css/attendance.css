@@ -321,7 +321,6 @@ input:focus, select:focus { outline: none; border-color: var(--primary-600); box
 }
 .stat--clickable { cursor: pointer; }
 .stat--clickable:hover {
-  transform: translateY(-2px);
   box-shadow: 0 6px 16px rgba(15, 23, 42, .08), 0 2px 4px rgba(15, 23, 42, .04);
   border-color: #CBD5E1;
 }
@@ -572,41 +571,18 @@ body[data-role="volunteer"] .admin-only { display: none !important; }
 }
 .stat, .create, .lookup, .result.filled, .table-scroll, .preview { box-shadow: 0 1px 2px rgba(23, 50, 74, .03); }
 
-.card:hover { transform: translateY(-4px); box-shadow: var(--shadow-hover); }
+.card:hover { box-shadow: var(--shadow-hover); }
 .stat:hover, .create:hover, .lookup:hover, .result.filled:hover, .table-scroll:hover, .preview:hover {
-  transform: translateY(-3px); box-shadow: var(--shadow-hover);
+  box-shadow: var(--shadow-hover);
 }
-.chip:hover, .tab:hover:not(.active) { transform: translateY(-2px); box-shadow: 0 8px 16px rgba(23, 50, 74, .10); }
-.tab.active:hover { transform: translateY(-2px); box-shadow: 0 8px 16px rgba(23, 50, 74, .12); }
-.btn:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 10px 20px rgba(23, 50, 74, .13); }
+.chip:hover, .tab:hover:not(.active) { box-shadow: 0 8px 16px rgba(23, 50, 74, .10); }
+.tab.active:hover { box-shadow: 0 8px 16px rgba(23, 50, 74, .12); }
+.btn:hover:not(:disabled) { box-shadow: 0 10px 20px rgba(23, 50, 74, .13); }
 .btn:active:not(:disabled) { transform: translateY(0); box-shadow: 0 2px 6px rgba(23, 50, 74, .10); }
 .btn-ghost:hover:not(:disabled) { box-shadow: none; }
 input:hover, select:hover { box-shadow: 0 6px 14px rgba(23, 50, 74, .07); }
 input:focus, select:focus { box-shadow: 0 0 0 4px var(--primary-100); }
 .table tbody tr { transition: background-color .2s; }
-
-/* Circle cursor (mouse devices only). Text fields keep the normal I-beam. */
-html.has-circle, html.has-circle * { cursor: none !important; }
-html.has-circle input, html.has-circle textarea, html.has-circle select { cursor: auto !important; }
-
-.cursor {
-  position: fixed; top: 0; left: 0; z-index: 1000;
-  width: 34px; height: 34px; pointer-events: none;
-  opacity: 0; transition: opacity .15s; will-change: transform;
-}
-.cursor.visible { opacity: 1; }
-.cursor::before {
-  content: ""; position: absolute; inset: 0; border-radius: 50%;
-  border: 2px solid var(--primary-700);
-  background: rgba(61, 169, 252, .20);
-  transition: transform .2s cubic-bezier(.34, 1.3, .64, 1), background .2s;
-}
-.cursor::after {
-  content: ""; position: absolute; top: 50%; left: 50%; width: 5px; height: 5px;
-  margin: -2.5px 0 0 -2.5px; border-radius: 50%; background: var(--primary-700);
-}
-.cursor.is-link::before { transform: scale(1.45); background: rgba(61, 169, 252, .35); }
-.cursor.is-down::before { transform: scale(.75); }
 
 /* Sliding highlight (spring: bounce 0.2, duration 0.3s) */
 .nav-links { position: relative; }
@@ -632,7 +608,7 @@ html.has-circle input, html.has-circle textarea, html.has-circle select { cursor
   .card:hover { transform: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .nav-pill, .cursor::before { transition: none !important; }
+  .nav-pill { transition: none !important; }
   .card:hover, .stat:hover, .create:hover, .lookup:hover, .result.filled:hover, .table-scroll:hover, .preview:hover,
   .chip:hover, .tab:hover, .btn:hover:not(:disabled) { transform: none; }
 }
@@ -663,7 +639,7 @@ html.has-circle input, html.has-circle textarea, html.has-circle select { cursor
   display: grid; place-items: center; cursor: pointer;
   transition: transform .2s, box-shadow .2s, background .2s, color .2s;
 }
-.icon-btn:hover { background: var(--primary-50); color: var(--ink); transform: translateY(-2px); box-shadow: 0 8px 16px rgba(23, 50, 74, .10); }
+.icon-btn:hover { background: var(--primary-50); color: var(--ink); box-shadow: 0 8px 16px rgba(23, 50, 74, .10); }
 .label-text { font-weight: 600; font-size: .88rem; }
 
 .file-pick {
@@ -672,7 +648,7 @@ html.has-circle input, html.has-circle textarea, html.has-circle select { cursor
   transition: transform .28s cubic-bezier(.2, .8, .2, 1), box-shadow .28s, background .2s;
   position: relative;
 }
-.file-pick:hover { background: var(--primary-100); transform: translateY(-2px); box-shadow: 0 8px 18px rgba(23, 50, 74, .10); }
+.file-pick:hover { background: var(--primary-100); box-shadow: 0 8px 18px rgba(23, 50, 74, .10); }
 .file-pick:focus-within { box-shadow: 0 0 0 4px var(--primary-100); }
 .file-pick input {
   position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; padding: 0; border: 0;
@@ -1135,7 +1111,6 @@ html.has-circle input, html.has-circle textarea, html.has-circle select { cursor
   background: linear-gradient(135deg, rgba(61, 169, 252, 0.94), rgba(9, 64, 103, 0.90));
   border-color: rgba(255, 255, 254, 0.65);
   filter: brightness(1.06);
-  transform: translateY(-1px);
   box-shadow: 0 7px 0 rgba(9, 64, 103, 0.6), 0 12px 24px rgba(9, 64, 103, .22), inset 0 1px 0 rgba(255, 255, 254, 0.72);
 }
 .pd-btn:active:not(:disabled),

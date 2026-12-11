@@ -16,3 +16,4 @@ data/manual_matches.csv
 .env
 .DS_Store
 data/
+certs/

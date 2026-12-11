@@ -57,7 +57,11 @@ ENV = load_env()
 ADMIN_USER, ADMIN_HASH = ENV.get('ADMIN_USER'), ENV.get('ADMIN_PASSWORD_HASH')
 if not ADMIN_USER or not ADMIN_HASH:
     raise SystemExit('No admin login found. Run:  python make_password_hash.py')
-COOKIE_SECURE = ENV.get('COOKIE_SECURE', 'false').lower() == 'true'
+# HTTPS for phones on the Wi-Fi: on when certs/ exists (made by make_cert.py), unless HTTPS=false.
+setting = lambda k, d='': os.environ.get(k) or ENV.get(k) or d
+CERT, CERT_KEY = ROOT / 'certs' / 'cert.pem', ROOT / 'certs' / 'key.pem'
+HTTPS = CERT.exists() and CERT_KEY.exists() and setting('HTTPS', 'true').lower() != 'false'
+COOKIE_SECURE = HTTPS or ENV.get('COOKIE_SECURE', 'false').lower() == 'true'
 
 IDLE, ABSOLUTE = 30 * 60, 8 * 3600          # session limits in seconds
 MAX_FAILS, LOCK_WINDOW = 5, 15 * 60         # 5 wrong logins in 15 minutes locks the address
@@ -794,12 +798,26 @@ def export(eid: int, request: Request, sid: str = Depends(guard)):
                     headers={'Content-Disposition': f'attachment; filename="{fname}-attendance.csv"'})
 # ---------- step 2: liveness page and API ----------
 import liveness_api
-liveness_api.register(app, globals())
+liveness_shared = liveness_api.register(app, globals())
 
 # ---------- step 3: attendance time window ----------
 import window_api
 window_api.register(app, globals())
 
+# ---------- student check-in from the Upstride website (signed passes, no Argus login) ----------
+import upstride_api
+upstride_api.register(app, globals(), liveness_shared)
+
 if __name__ == '__main__':
     import uvicorn
-    uvicorn.run(app, host='127.0.0.1', port=8000)
+    # With HTTPS the server listens on the Wi-Fi so phones can reach it; without, only this laptop.
+    host = setting('HOST', '0.0.0.0' if HTTPS else '127.0.0.1')
+    port = int(setting('PORT', '8443' if HTTPS else '8000'))
+    if HTTPS:
+        import make_cert
+        print(f'Argus on this laptop:  https://localhost:{port}')
+        print(f'Argus for phones:      https://{make_cert.wifi_ip() or "<laptop Wi-Fi IP>"}:{port}')
+        uvicorn.run(app, host=host, port=port, ssl_certfile=str(CERT), ssl_keyfile=str(CERT_KEY))
+    else:
+        print('HTTPS is off, so phones cannot use the camera. Run  python make_cert.py  to turn it on.')
+        uvicorn.run(app, host=host, port=port)

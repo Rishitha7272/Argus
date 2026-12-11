@@ -15,6 +15,25 @@ MAX_FRAMES_PER_STEP = 4
 MAX_FRAME_BYTES = 1_500_000
 
 
+async def read_frames(form):
+    """Decode the uploaded key frames of each liveness step."""
+    frames = {}
+    for name in STEPS:
+        imgs = []
+        for f in form.getlist(name)[:MAX_FRAMES_PER_STEP]:
+            data = await f.read(MAX_FRAME_BYTES + 1)
+            if len(data) > MAX_FRAME_BYTES:
+                raise HTTPException(413, 'Frame too large.')
+            img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+            if img is not None:
+                if max(img.shape[:2]) > 960:
+                    k = 960 / max(img.shape[:2])
+                    img = cv2.resize(img, None, fx=k, fy=k)
+                imgs.append(img)
+        frames[name] = imgs
+    return frames
+
+
 def register(app, h):
     guard, event, q, log = h['guard'], h['event'], h['q'], h['log']
     upsert_attendance, REG_RE = h['upsert_attendance'], h['REG_RE']
@@ -49,7 +68,7 @@ def register(app, h):
         session: int = Field(0, ge=0, le=9)
 
     @app.post('/api/events/{eid}/liveness/start')
-    def liveness_start(eid: int, body: Start, sid: str = Depends(guard)):
+    def liveness_start(eid: int, body: Start, request: Request, sid: str = Depends(guard)):
         live_event(eid, body.session)
         require_open(eid, body.session)
         s = student(eid, body.reg)
@@ -71,20 +90,7 @@ def register(app, h):
         require_open(eid, session, finishing=True)
         s = student(eid, str(form.get('reg', '')))
         token = str(form.get('token', ''))[:64]
-        frames = {}
-        for name in STEPS:
-            imgs = []
-            for f in form.getlist(name)[:MAX_FRAMES_PER_STEP]:
-                data = await f.read(MAX_FRAME_BYTES + 1)
-                if len(data) > MAX_FRAME_BYTES:
-                    raise HTTPException(413, 'Frame too large.')
-                img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-                if img is not None:
-                    if max(img.shape[:2]) > 960:
-                        k = 960 / max(img.shape[:2])
-                        img = cv2.resize(img, None, fx=k, fy=k)
-                    imgs.append(img)
-            frames[name] = imgs
+        frames = await read_frames(form)
         t0 = time.time()
         res = await run_in_threadpool(check_liveness, token, s['reg'], frames, f'{eid}/{session}')
         ip = request.client.host if request.client else '-'
@@ -96,3 +102,6 @@ def register(app, h):
         upsert_attendance(eid, session, s['reg'], 'present', 'Face+Liveness')
         log('liveness_present', f"{eid}/{session} {s['reg']} {time.time() - t0:.1f}s", ip)
         return {'status': 'present', 'name': s['name']}
+
+    # Shared with upstride_api.py (student check-in from the Upstride website).
+    return {'live_event': live_event, 'student': student, 'already_present': already_present}
