@@ -6,24 +6,34 @@ import cv2
 import numpy as np
 from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel, Field
-from starlette.concurrency import run_in_threadpool
 
 from liveness import STEPS, check_liveness, new_challenge
 from window_api import require_open
+from face_queue import face_queue
 
 MAX_FRAMES_PER_STEP = 4
 MAX_FRAME_BYTES = 1_500_000
 
 
-async def read_frames(form):
-    """Decode the uploaded key frames of each liveness step."""
-    frames = {}
+async def read_uploads(form):
+    """The uploaded key frames of each liveness step, still compressed (small while waiting in the queue)."""
+    raw = {}
     for name in STEPS:
-        imgs = []
+        raw[name] = []
         for f in form.getlist(name)[:MAX_FRAMES_PER_STEP]:
             data = await f.read(MAX_FRAME_BYTES + 1)
             if len(data) > MAX_FRAME_BYTES:
                 raise HTTPException(413, 'Frame too large.')
+            raw[name].append(data)
+    return raw
+
+
+def decode_frames(raw):
+    """Decode the frames when it is this check's turn."""
+    frames = {}
+    for name, blobs in raw.items():
+        imgs = []
+        for data in blobs:
             img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
             if img is not None:
                 if max(img.shape[:2]) > 960:
@@ -90,18 +100,23 @@ def register(app, h):
         require_open(eid, session, finishing=True)
         s = student(eid, str(form.get('reg', '')))
         token = str(form.get('token', ''))[:64]
-        frames = await read_frames(form)
-        t0 = time.time()
-        res = await run_in_threadpool(check_liveness, token, s['reg'], frames, f'{eid}/{session}')
+        raw = await read_uploads(form)
+        arrived = time.time()
         ip = request.client.host if request.client else '-'
-        if not res['ok']:
-            log('liveness_failed', f"{eid}/{session} {s['reg']} {res['reason']}", ip)
-            return {'status': 'failed', 'reason': res['reason'], 'name': s['name']}
-        if already_present(eid, session, s['reg']):
-            return {'status': 'already', 'name': s['name']}
-        upsert_attendance(eid, session, s['reg'], 'present', 'Face+Liveness')
-        log('liveness_present', f"{eid}/{session} {s['reg']} {time.time() - t0:.1f}s", ip)
-        return {'status': 'present', 'name': s['name']}
+
+        def check():                          # runs in the face queue, one check at a time
+            t0 = time.time()
+            res = check_liveness(token, s['reg'], decode_frames(raw), f'{eid}/{session}', at=arrived)
+            if not res['ok']:
+                log('liveness_failed', f"{eid}/{session} {s['reg']} {res['reason']}", ip)
+                return {'status': 'failed', 'reason': res['reason'], 'name': s['name']}
+            if already_present(eid, session, s['reg']):
+                return {'status': 'already', 'name': s['name']}
+            upsert_attendance(eid, session, s['reg'], 'present', 'Face+Liveness')
+            log('liveness_present', f"{eid}/{session} {s['reg']} {time.time() - t0:.1f}s", ip)
+            return {'status': 'present', 'name': s['name']}
+
+        return await face_queue.run(check)
 
     # Shared with upstride_api.py (student check-in from the Upstride website).
     return {'live_event': live_event, 'student': student, 'already_present': already_present}

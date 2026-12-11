@@ -81,11 +81,12 @@ def _best(images, ref, score):
     return best, why
 
 
-def check_liveness(token, reg, frames, key=''):
+def check_liveness(token, reg, frames, key='', at=None):
     """frames: {'front': [img], 'left': [img, ...], 'right': [...], 'blink1': [...], 'blink2': [...]}
+    at: when the photos arrived (a check that waited in the queue is judged by its arrival time).
     Returns {'ok': bool, 'reason': str, 'details': {...}}. A token works only once."""
     ch = _CHALLENGES.pop(token, None)
-    if not ch or ch['reg'] != reg or ch['key'] != key or time.time() > ch['exp']:
+    if not ch or ch['reg'] != reg or ch['key'] != key or (at or time.time()) > ch['exp']:
         return {'ok': False, 'reason': 'Challenge expired or invalid. Start again.'}
     ref = stored_embedding(reg)
     if ref is None:

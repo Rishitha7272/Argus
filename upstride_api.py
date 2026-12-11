@@ -32,10 +32,10 @@ import time
 from fastapi import HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from starlette.concurrency import run_in_threadpool
 
 from liveness import check_liveness, new_challenge
-from liveness_api import MAX_FRAME_BYTES, read_frames
+from face_queue import face_queue
+from liveness_api import MAX_FRAME_BYTES, decode_frames, read_uploads
 from window_api import require_open, window_state
 
 PLACEHOLDER_ORIGIN = 'https://upstride.example.com'   # replace in .env once Upstride is live
@@ -92,6 +92,7 @@ def register(app, h, shared):
     secret = setting('UPSTRIDE_SECRET')
     origins = {o.strip().rstrip('/') for o in setting('UPSTRIDE_ORIGIN', PLACEHOLDER_ORIGIN).split(',') if o.strip()}
     uses, tries = {}, {}           # nonce -> {'n', 'exp', 'done'};  reg -> [start times]
+    sent = {}                      # (challenge token, pass) -> job: a re-sent upload gets the same place in line
 
     # ---------- which website may call these addresses (CORS) ----------
     @app.middleware('http')
@@ -109,7 +110,7 @@ def register(app, h, shared):
             resp = await call_next(request)
         if allowed:
             resp.headers['Access-Control-Allow-Origin'] = origin
-            resp.headers['Access-Control-Allow-Methods'] = 'POST, OPTIONS'
+            resp.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
             resp.headers['Access-Control-Allow-Headers'] = 'Content-Type'
             resp.headers['Access-Control-Max-Age'] = '600'
             resp.headers['Vary'] = 'Origin'
@@ -197,6 +198,13 @@ def register(app, h, shared):
         if int(request.headers.get('content-length') or 0) > 20 * MAX_FRAME_BYTES:
             raise HTTPException(413, 'Upload too large.')
         form = await request.form()
+        token = str(form.get('token', ''))[:64]
+        again = (token, str(form.get('pass', ''))[:1024])
+        if again in sent:                     # the page re-sent its photos (e.g. after a dropped connection)
+            try:
+                return {'job': sent[again], **face_queue.status(sent[again])}
+            except HTTPException:
+                sent.pop(again, None)
         p, u = check_pass(str(form.get('pass', '')))
         try:                                  # the session Argus picked at start (sent back by the page)
             eid, ses = int(form.get('event', '')), int(form.get('session', ''))
@@ -210,21 +218,39 @@ def register(app, h, shared):
         other = phone_used_for(eid, ses, p['device'])
         if other and other != s['reg']:
             raise HTTPException(403, ONE_PER_PHONE)
-        frames = await read_frames(form)
-        token = str(form.get('token', ''))[:64]
-        res = await run_in_threadpool(check_liveness, token, s['reg'], frames, f'{eid}/{ses}')
-        if not res['ok']:
-            log('upstride_failed', f"{eid}/{ses} {s['reg']} {res['reason']}", ip(request))
-            return {'status': 'failed', 'reason': res['reason'], 'name': s['name']}
-        u['done'] = True                      # one pass marks attendance once
-        if already_present(eid, ses, s['reg']):
-            return {'status': 'already', 'name': s['name']}
-        if not claim_phone(eid, ses, p['device'], s['reg']):   # another student finished first on this phone
-            log('upstride_phone_reused', f"{eid}/{ses} {s['reg']}", ip(request))
-            raise HTTPException(403, ONE_PER_PHONE)
-        upsert_attendance(eid, ses, s['reg'], 'present', MARKED_BY)
-        log('upstride_present', f"{eid}/{ses} {s['reg']}", ip(request))
-        return {'status': 'present', 'name': s['name']}
+        raw = await read_uploads(form)
+        arrived, addr = time.time(), ip(request)
+
+        def check():                          # runs in the face queue, one check at a time
+            res = check_liveness(token, s['reg'], decode_frames(raw), f'{eid}/{ses}', at=arrived)
+            if not res['ok']:
+                log('upstride_failed', f"{eid}/{ses} {s['reg']} {res['reason']}", addr)
+                return {'status': 'failed', 'reason': res['reason'], 'name': s['name']}
+            u['done'] = True                  # one pass marks attendance once
+            if already_present(eid, ses, s['reg']):
+                return {'status': 'already', 'name': s['name']}
+            if not claim_phone(eid, ses, p['device'], s['reg']):   # another student finished first on this phone
+                log('upstride_phone_reused', f"{eid}/{ses} {s['reg']}", addr)
+                raise HTTPException(403, ONE_PER_PHONE)
+            upsert_attendance(eid, ses, s['reg'], 'present', MARKED_BY)
+            log('upstride_present', f"{eid}/{ses} {s['reg']}", addr)
+            return {'status': 'present', 'name': s['name']}
+
+        # Answer at once with a place in line; the page asks /api/upstride/result/<job> until it is done.
+        # (Cloudflare Tunnel ends any single request after 100 seconds, and a crowd can take longer.)
+        job = face_queue.submit(check)
+        if len(sent) > 5000:                  # forget the oldest
+            for k in list(sent)[:1000]:
+                sent.pop(k, None)
+        sent[again] = job
+        return {'job': job, **face_queue.status(job)}
+
+    @app.get('/api/upstride/result/{job}')
+    def upstride_result(job: str):
+        """'queued' (with place in line and seconds to wait), 'checking', or the final result."""
+        if len(job) > 64:
+            raise HTTPException(404, 'Unknown check.')
+        return face_queue.status(job)
 
     if not secret:
         print('Upstride check-in is off: set UPSTRIDE_SECRET in .env (python upstride_pass.py new-secret).')

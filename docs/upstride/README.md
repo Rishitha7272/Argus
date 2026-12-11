@@ -76,7 +76,8 @@ A `challenge` reply means the pass and setup are right.
 | Step | Request | Reply |
 |---|---|---|
 | Start | `POST /api/upstride/start` JSON `{"pass": "..."}` | `{"status":"challenge","name","event":{"id","name","session"},"token","order"}` or `{"status":"already","name"}` |
-| Finish | `POST /api/upstride/finish` form: `pass`, `token`, `event`, `session`, photos `front`, `left`, `right`, `blink1`, `blink2` | `{"status":"present"\|"already"\|"failed","name","reason"?}` |
+| Finish | `POST /api/upstride/finish` form: `pass`, `token`, `event`, `session`, photos `front`, `left`, `right`, `blink1`, `blink2` | `{"job","status":"queued","position","wait"}`: a place in the face-check line |
+| Result | `GET /api/upstride/result/<job>` every ~2 s | `{"status":"queued","position","wait"}` / `{"status":"checking"}`, then `{"status":"present"\|"already"\|"failed","name","reason"?}` |
 
 Errors come back as `{"detail": "readable message"}`: 401 bad or expired pass, 403 attendance closed, wrong
 website or phone already used for another student, 404 student not registered for the event, 409 pass already used or more than one session open, 429 too many
@@ -86,6 +87,26 @@ tries, 503 secret not set on Argus.
 `{"reg", "device" (phone id, 16-128 characters), "exp" (unix seconds, at most 10 minutes ahead), "nonce", "event"?, "session"?}`.
 Leave out `event`/`session` and Argus uses the open session the student is registered for; include them
 (Argus event id, 0-based session) if a student can be in two open sessions at once.
+
+## Crowds: the face-check queue
+
+Argus checks faces **one at a time** (about 1–2 seconds each on the laptop). When many students finish at once,
+they wait in line instead of overloading it:
+- `finish` answers immediately with a place in line; the page asks `result/<job>` every 2 seconds.
+  (`argus-checkin.js` does this and shows "You are number 12 in line".) A single long request would be cut off
+  by Cloudflare Tunnel after 100 seconds, which is why it works this way.
+- Waiting time counts from when the photos **arrived**, so students at the back of the line never fail with
+  "expired".
+- Up to 400 checks can wait; beyond that Argus answers "very busy, try again in a minute" (503) instead of crashing.
+- Results stay available for 15 minutes.
+- Re-sending the same photos (after a dropped connection) is safe: Argus returns the same place in line.
+
+**Load test (this laptop, 10 cores):** 200 students uploading their photos at the same instant. The server stayed
+up, memory rose from 1.27 GB to 1.55 GB, 199 checks were processed, and one upload connection dropped before it
+reached Argus (it could not be reproduced in 400 more uploads; the page code now retries). One check took about
+2.4 s under load, so the **200th student waited about 8 minutes**. Real students finish their camera steps at
+different moments over the window, so actual waits are shorter, but keep the window long enough
+(about 2.5 minutes per 60 students who all finish together).
 
 ## Limits
 

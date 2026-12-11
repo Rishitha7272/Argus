@@ -87,6 +87,8 @@ The secret proves *who* the student is. The address controls *which website* may
     // err.message is readable: attendance closed, pass expired, phone already used, camera blocked…
   }
   ```
+- [ ] While Argus checks, keep the page open: in a crowd the student waits in line ("You are number 12 in line,
+      about 20 s"). `argus-checkin.js` handles the waiting; pass `onQueue` to show the line your own way.
 - [ ] Shows the student the result: **present**, **already marked**, **failed + reason** (offer "Try again",
       which fetches a new pass), or the error message.
 - [ ] Optional: name the event in the pass (`makeArgusPass(reg, device, { event, session })`) if a student can be
@@ -106,7 +108,19 @@ The secret proves *who* the student is. The address controls *which website* may
 - [ ] For real use, set up a **named** Cloudflare tunnel with a fixed address. A quick tunnel gets a new address
       every time it starts, and Upstride would have to be updated each time.
 
-### F. Test end to end
+### F. Handle a crowd (e.g. 200 students in the same window)
+Upstride's own load is light: each student loads the page once and asks for one pass. The heavy part (face
+checks) happens on Argus, which queues them. Still:
+- [ ] The pass route must be quick: no slow database queries or outside calls (it only signs a short text).
+- [ ] The check-in page should be static or cached, and its JavaScript small, so 200 phones load it at once.
+- [ ] Students' browsers talk to Argus directly through Cloudflare (photos and "am I done yet" checks every 2 s),
+      so that traffic never passes through Upstride's server.
+- [ ] Load-test the login and pass routes with ~200 simultaneous users before the event (for example with
+      `npx autocannon -c 200 -d 20 <url>` against a test copy).
+- [ ] Tell students to keep the page open while waiting in line; closing it does not lose the check, but they
+      will not see the result.
+
+### G. Test end to end
 - [ ] Argus dashboard: event **live**, attendance window **open**, the student on the event's roster with a photo.
 - [ ] A student logs in to Upstride on their phone and checks in. They should appear in the Argus dashboard as
       **Upstride+Face**.
@@ -138,5 +152,6 @@ Limits: 5 tries per pass, 10 tries per student per 10 minutes.
 | This phone has already checked in another student | One student per phone per session. |
 | Upstride check-in is not set up on Argus yet | `UPSTRIDE_SECRET` missing in Argus's `.env`. |
 | Too many tries | Wait a few minutes. |
+| Argus is very busy right now | More than 400 checks waiting. Wait a minute and try again. |
 
 Full API details: [README.md](README.md).

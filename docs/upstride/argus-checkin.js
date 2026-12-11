@@ -13,6 +13,7 @@
            pass,
            video: document.getElementById("cam"),
            onPrompt: (text) => { document.getElementById("prompt").textContent = text; },
+           onQueue: (place, seconds) => { lineEl.textContent = `Number ${place} in line, about ${seconds} s`; },  // optional
          });
          // result.status: "present" | "already" | "failed"   (result.reason explains a failure)
        };
@@ -39,7 +40,7 @@
     } catch (e) { /* no sound */ }
   }
 
-  async function run({ argusUrl, pass, video, onPrompt = () => {}, onStep = () => {} }) {
+  async function run({ argusUrl, pass, video, onPrompt = () => {}, onStep = () => {}, onQueue = null }) {
     const base = argusUrl.replace(/\/+$/, "") + "/api/upstride";
     const say = (t) => onPrompt(t || "");
 
@@ -96,8 +97,34 @@
     }
 
     // 3. Argus checks the photos (same face as registered, really live) and marks attendance.
+    //    Checks run one at a time, so in a crowd the student waits in line: Argus answers at once with a
+    //    place in line, and this asks again every 2 seconds until the result is ready.
     say("Checking…");
-    const res = await call(`${base}/finish`, { method: "POST", body: fd });
+    // Re-sending the same photos is safe: Argus gives back the same place in line.
+    let res;
+    for (let attempt = 1; ; attempt++) {
+      try { res = await call(`${base}/finish`, { method: "POST", body: fd }); break; }
+      catch (e) {
+        const network = e instanceof TypeError;                 // fetch: connection dropped / offline
+        if (!network || attempt >= 3) throw network ? new Error("Could not reach Argus. Check your connection and try again.") : e;
+        await sleep(1500 * attempt);
+      }
+    }
+    const job = res.job, until = Date.now() + 10 * 60 * 1000;
+    while (res.status === "queued" || res.status === "checking") {
+      if (res.status === "queued") {
+        if (onQueue) onQueue(res.position, res.wait);
+        else say(res.position > 1 ? `You are number ${res.position} in line (about ${res.wait} s). Keep this page open.` : "Checking…");
+      } else {
+        say("Checking…");
+      }
+      if (Date.now() > until) throw new Error("Argus is taking too long. Try again.");
+      await sleep(2000);
+      try { res = await call(`${base}/result/${job}`); }
+      catch (e) {                                       // retry only network drops and Cloudflare gateway errors
+        if (!(e instanceof TypeError) && !/Argus error \((502|503|504|52\d)\)/.test(e.message)) throw e;
+      }
+    }
     say("");
     return res;
   }
