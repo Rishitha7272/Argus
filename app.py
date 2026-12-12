@@ -816,6 +816,10 @@ training_api.register(app, globals())
 import upstride_api
 upstride_api.register(app, globals(), liveness_shared)
 
+# Report this laptop's tunnel address to Upstride, so a new quick-tunnel address needs no manual update.
+import argus_address
+argus_address.register(app, setting)
+
 if __name__ == '__main__':
     import uvicorn
     # With HTTPS the server listens on the Wi-Fi so phones can reach it; without, only this laptop.
