@@ -313,6 +313,11 @@ def attendance_page(request: Request):
 def history_page(request: Request):
     return page('history.html') if session_id(request) else RedirectResponse('/', 303)
 
+@app.get('/training')
+@app.get('/training.html')
+def training_page(request: Request):
+    return page('training.html') if session_id(request) else RedirectResponse('/', 303)
+
 @app.get('/change-password')
 def change_password_redirect(request: Request):
     return RedirectResponse('/attendance#change-password', 303) if session_id(request) else RedirectResponse('/', 303)
@@ -803,6 +808,10 @@ window_api.register(app, globals())
 # ---------- venue geofence for Upstride check-ins ----------
 import venue_api
 venue_api.register(app, globals())
+
+# Placement training: timetable classes with automatic attendance windows (training_api.py).
+import training_api
+training_api.register(app, globals())
 
 import upstride_api
 upstride_api.register(app, globals(), liveness_shared)

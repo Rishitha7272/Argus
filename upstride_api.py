@@ -42,6 +42,7 @@ from face_queue import face_queue
 from liveness_api import MAX_FRAME_BYTES, decode_frames, read_uploads
 from venue_api import Location, check_location, check_network, client_ip, network_of
 from window_api import require_open, window_state
+import training_api
 
 PLACEHOLDER_ORIGIN = 'https://upstride.example.com'   # replace in .env once Upstride is live
 MAX_PASS_LIFE = 10 * 60          # a pass may be valid for at most 10 minutes (Upstride uses 5)
@@ -134,23 +135,69 @@ def register(app, h, shared):
             raise HTTPException(409, 'This check-in pass was already used. Open the check-in page from Upstride again.')
         return p, u
 
+    class EventTarget:
+        """One event session. A training class (training_api.ClassTarget) has the same methods."""
+        kind = 'event'
+
+        def __init__(self, eid, ses):
+            self.id, self.session, self.key = eid, ses, f'{eid}/{ses}'
+            self.name = q('SELECT name FROM events WHERE id=?', eid)[0]['name']
+
+        def require_open(self, finishing=False):
+            live_event(self.id, self.session)
+            require_open(self.id, self.session, finishing=finishing)
+
+        def student(self, reg):
+            return student(self.id, reg)
+
+        def already_present(self, reg):
+            return already_present(self.id, self.session, reg)
+
+        def check_network(self, request):
+            return check_network(self.id, request)
+
+        def check_location(self, loc):
+            return check_location(self.id, loc)
+
+        def phone_used_for(self, device):
+            return phone_used_for(self.id, self.session, device)
+
+        def claim_phone(self, device, reg):
+            return claim_phone(self.id, self.session, device, reg)
+
+        def mark(self, reg, status, by):
+            upsert_attendance(self.id, self.session, reg, status, by)
+
     def where(p):
-        """The event session for this pass: the one named in it, or the open one the student is in."""
+        """What this pass checks in to: the event named in it, or the one open event session or
+        placement-training class the student belongs to."""
         reg = p['reg'].strip().upper()
         if p.get('event') is not None:
-            ses = p.get('session') or 0
-            live_event(p['event'], ses)
-            require_open(p['event'], ses)
-            return p['event'], ses
+            t = EventTarget(live_event(p['event'], p.get('session') or 0)['id'], p.get('session') or 0)
+            t.require_open()
+            return t
         found = []
         for e in q("""SELECT e.id, e.sessions FROM events e JOIN roster r ON r.event_id=e.id
                       WHERE e.status='live' AND e.archived=0 AND r.reg=?""", reg):
-            found += [(e['id'], s) for s in range(e['sessions']) if window_state(e['id'], s)['state'] == 'open']
+            found += [EventTarget(e['id'], s) for s in range(e['sessions'])
+                      if window_state(e['id'], s)['state'] == 'open']
+        found += training_api.open_targets_for(reg)
         if not found:
             raise HTTPException(403, 'Attendance is not open for you right now.')
         if len(found) > 1:
             raise HTTPException(409, 'More than one session is open. Upstride must name the event in the pass.')
         return found[0]
+
+    def sent_back(raw_event, raw_session):
+        """The event session or class Argus picked at start, as the check-in page sends it back."""
+        if str(raw_event).startswith('class:'):
+            return training_api.target(str(raw_event)[:40])
+        try:
+            eid, ses = int(raw_event), int(raw_session)
+        except (TypeError, ValueError):
+            raise HTTPException(422, 'Send back the event and session from the start step.')
+        live_event(eid, ses)
+        return EventTarget(eid, ses)
 
     # One phone -> one student per event session.
     x('''CREATE TABLE IF NOT EXISTS device_marks(
@@ -180,39 +227,38 @@ def register(app, h, shared):
     @app.post('/api/upstride/start')
     def upstride_start(body: Start, request: Request):
         p, u = check_pass(body.pass_)
-        eid, ses = where(p)
-        s = student(eid, p['reg'])
+        t = where(p)
+        s = t.student(p['reg'])
         now = time.time()
         tries[s['reg']] = [t for t in tries.get(s['reg'], []) if now - t < 600]
         if u['n'] >= STARTS_PER_PASS or len(tries[s['reg']]) >= STARTS_PER_STUDENT:
             raise HTTPException(429, 'Too many tries. Wait a few minutes and try again.')
         u['n'] += 1
         tries[s['reg']].append(now)
-        other = phone_used_for(eid, ses, p['device'])
+        other = t.phone_used_for(p['device'])
         if other and other != s['reg']:
-            log('upstride_phone_reused', f"{eid}/{ses} {s['reg']} (phone used for {other})", ip(request))
+            log('upstride_phone_reused', f"{t.key} {s['reg']} (phone used for {other})", ip(request))
             raise HTTPException(403, ONE_PER_PHONE)
-        if already_present(eid, ses, s['reg']):
+        if t.already_present(s['reg']):
             return {'status': 'already', 'name': s['name']}
         try:
-            check_network(eid, request)
+            t.check_network(request)
         except HTTPException as e:
-            log('upstride_off_wifi', f"{eid}/{ses} {s['reg']} from {network_of(client_ip(request)) or 'private/unknown'}",
+            log('upstride_off_wifi', f"{t.key} {s['reg']} from {network_of(client_ip(request)) or 'private/unknown'}",
                 ip(request))
             raise e
         try:
-            dist = check_location(eid, body.location)
+            dist = t.check_location(body.location)
         except HTTPException as e:
             where_at = (f"{body.location.lat:.6f},{body.location.lng:.6f} ±{body.location.accuracy:.0f}m"
                         if body.location else 'no location')
-            log('upstride_outside', f"{eid}/{ses} {s['reg']} {where_at}", ip(request))
+            log('upstride_outside', f"{t.key} {s['reg']} {where_at}", ip(request))
             raise e
-        name = q('SELECT name FROM events WHERE id=?', eid)[0]['name']
-        ch = new_challenge(s['reg'], f'{eid}/{ses}')
+        ch = new_challenge(s['reg'], t.key)
         at = f' at {round(dist)} m' if dist is not None else ''
-        log('upstride_start', f"{eid}/{ses} {s['reg']}{at}", ip(request))
+        log('upstride_start', f"{t.key} {s['reg']}{at}", ip(request))
         return {'status': 'challenge', 'name': s['name'],
-                'event': {'id': eid, 'name': name, 'session': ses}, **ch}
+                'event': {'id': t.id, 'name': t.name, 'session': t.session, 'kind': t.kind}, **ch}
 
     @app.post('/api/upstride/finish')
     async def upstride_finish(request: Request):
@@ -227,34 +273,30 @@ def register(app, h, shared):
             except HTTPException:
                 sent.pop(again, None)
         p, u = check_pass(str(form.get('pass', '')))
-        try:                                  # the session Argus picked at start (sent back by the page)
-            eid, ses = int(form.get('event', '')), int(form.get('session', ''))
-        except ValueError:
-            raise HTTPException(422, 'Send back the event and session from the start step.')
-        if p.get('event') is not None and (eid, ses) != (p['event'], p.get('session') or 0):
+        t = sent_back(form.get('event', ''), form.get('session', ''))   # what Argus picked at start
+        if p.get('event') is not None and (t.id, t.session) != (p['event'], p.get('session') or 0):
             raise HTTPException(403, 'This pass is for a different event session.')
-        live_event(eid, ses)
-        require_open(eid, ses, finishing=True)
-        s = student(eid, p['reg'])
-        other = phone_used_for(eid, ses, p['device'])
+        t.require_open(finishing=True)
+        s = t.student(p['reg'])
+        other = t.phone_used_for(p['device'])
         if other and other != s['reg']:
             raise HTTPException(403, ONE_PER_PHONE)
         raw = await read_uploads(form)
         arrived, addr = time.time(), ip(request)
 
         def check():                          # runs in the face queue, one check at a time
-            res = check_liveness(token, s['reg'], decode_frames(raw), f'{eid}/{ses}', at=arrived)
+            res = check_liveness(token, s['reg'], decode_frames(raw), t.key, at=arrived)
             if not res['ok']:
-                log('upstride_failed', f"{eid}/{ses} {s['reg']} {res['reason']}", addr)
+                log('upstride_failed', f"{t.key} {s['reg']} {res['reason']}", addr)
                 return {'status': 'failed', 'reason': res['reason'], 'name': s['name']}
             u['done'] = True                  # one pass marks attendance once
-            if already_present(eid, ses, s['reg']):
+            if t.already_present(s['reg']):
                 return {'status': 'already', 'name': s['name']}
-            if not claim_phone(eid, ses, p['device'], s['reg']):   # another student finished first on this phone
-                log('upstride_phone_reused', f"{eid}/{ses} {s['reg']}", addr)
+            if not t.claim_phone(p['device'], s['reg']):   # another student finished first on this phone
+                log('upstride_phone_reused', f"{t.key} {s['reg']}", addr)
                 raise HTTPException(403, ONE_PER_PHONE)
-            upsert_attendance(eid, ses, s['reg'], 'present', MARKED_BY)
-            log('upstride_present', f"{eid}/{ses} {s['reg']}", addr)
+            t.mark(s['reg'], 'present', MARKED_BY)
+            log('upstride_present', f"{t.key} {s['reg']}", addr)
             return {'status': 'present', 'name': s['name']}
 
         # Answer at once with a place in line; the page asks /api/upstride/result/<job> until it is done.

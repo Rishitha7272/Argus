@@ -90,7 +90,11 @@ def networks(eid):
 def check_network(eid, request):
     """Raise 403 unless the request comes from one of the event's venue networks.
     Returns the matched network (None if no venue Wi-Fi is set)."""
-    allowed = networks(eid)
+    return network_in(networks(eid), request)
+
+
+def network_in(allowed, request):
+    """Raise 403 unless the request comes from one of `allowed` (no check if it is empty)."""
     if not allowed:
         return None
     net = network_of(client_ip(request))
@@ -107,7 +111,11 @@ class Location(BaseModel):
 
 def check_location(eid, loc):
     """Raise 403 unless `loc` is inside the event's venue. Returns the distance in metres (None if no venue)."""
-    v = venue(eid)
+    return location_in(venue(eid), loc)
+
+
+def location_in(v, loc):
+    """Raise 403 unless `loc` is inside venue `v` ({lat, lng, radius_m}; no check if None)."""
     if not v:
         return None
     if loc is None:

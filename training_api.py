@@ -1,0 +1,393 @@
+"""Placement training attendance (for Upstride), separate from events.
+
+A weekly timetable lists the classes. Each class gets an attendance window worked out from its start time:
+it opens OPEN_BEFORE minutes before the class and closes CLOSE_AFTER minutes after the start
+(class 17:00-18:00 -> window 16:55-17:10). Nothing is stored for the window: it follows the clock, so it
+opens and closes on its own. It opens only when the admin has set both the location and the Wi-Fi for that
+class; otherwise it stays shut and the page shows "Needs setup".
+
+Location and Wi-Fi are saved per timetable slot (the same room every week) and checked by venue_api.
+Students checking in from Upstride are matched to the open class (see upstride_api.py).
+
+Tables:  tt_students (trainees)  tt_slots (timetable)  tt_venue / tt_networks (per slot)
+         tt_attendance (per slot and date)  tt_device_marks (one phone, one student per class)
+Demo data is added once when the tables are empty, unless TRAINING_DEMO=false in .env.
+
+Hooked into app.py with:  import training_api; training_api.register(app, globals())"""
+import os
+import time
+from datetime import date, datetime, timedelta
+
+from fastapi import Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from venue_api import (DEFAULT_RADIUS, MAX_ACCURACY, MAX_NETWORKS, RADIUS_MAX, RADIUS_MIN, client_ip,
+                       location_in, network_in, network_of)
+
+OPEN_BEFORE = timedelta(minutes=5)
+CLOSE_AFTER = timedelta(minutes=10)
+GRACE = timedelta(minutes=2)          # a face check started just before closing may still finish
+DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+UPCOMING_DAYS = 7
+_h = {}
+
+DEMO_STUDENTS = [
+    ('99220040101', 'Aarav Sharma', 'CSE'), ('99220040102', 'Diya Reddy', 'CSE'),
+    ('99220040103', 'Karthik Rao', 'IT'), ('99220040104', 'Meera Nair', 'ECE'),
+    ('99220040105', 'Rohan Iyer', 'CSE'), ('99220040106', 'Sneha Patel', 'IT'),
+    ('99220040107', 'Vikram Singh', 'EEE'), ('99220040108', 'Ananya Das', 'CSE'),
+    ('99220040109', 'Harish Kumar', 'MECH'), ('99220040110', 'Lakshmi Menon', 'ECE'),
+    ('99220040111', 'Nikhil Joshi', 'CSE'), ('99220040112', 'Priya Varma', 'IT'),
+]
+DEMO_SLOTS = [   # weekday, start, end, title, trainer, room
+    (0, '09:00', '10:00', 'Aptitude', 'Ravi K', 'Lab 2'), (0, '14:00', '15:00', 'Coding', 'Anitha S', 'Lab 4'),
+    (0, '17:00', '18:00', 'Soft Skills', 'Joseph M', 'Seminar Hall'),
+    (1, '09:00', '10:00', 'Verbal', 'Priya R', 'Lab 2'), (1, '14:00', '15:00', 'Coding', 'Anitha S', 'Lab 4'),
+    (1, '17:00', '18:00', 'Aptitude', 'Ravi K', 'Seminar Hall'),
+    (2, '09:00', '10:00', 'Aptitude', 'Ravi K', 'Lab 2'), (2, '11:00', '12:00', 'Data Structures', 'Anitha S', 'Lab 4'),
+    (2, '17:00', '18:00', 'Group Discussion', 'Joseph M', 'Seminar Hall'),
+    (3, '09:00', '10:00', 'Verbal', 'Priya R', 'Lab 2'), (3, '14:00', '15:00', 'Coding', 'Anitha S', 'Lab 4'),
+    (3, '17:00', '18:00', 'Mock Interview', 'Joseph M', 'Seminar Hall'),
+    (4, '09:00', '10:00', 'Aptitude', 'Ravi K', 'Lab 2'), (4, '14:00', '15:00', 'SQL', 'Anitha S', 'Lab 4'),
+    (4, '17:00', '18:00', 'Soft Skills', 'Joseph M', 'Seminar Hall'),
+    (5, '10:00', '12:00', 'Mock Test', 'Ravi K', 'Lab 2'), (5, '17:00', '18:00', 'Coding', 'Anitha S', 'Lab 4'),
+]
+
+
+def _now():
+    return datetime.now().replace(microsecond=0)
+
+
+def window_of(slot, day):
+    start = datetime.combine(day, datetime.strptime(slot['start'], '%H:%M').time())
+    return start - OPEN_BEFORE, start + CLOSE_AFTER
+
+
+def setup_of(slot_id):
+    q = _h['q']
+    v = q('SELECT lat, lng, radius_m, accuracy_m, samples, updated_at FROM tt_venue WHERE slot_id=?', slot_id)
+    nets = [r['network'] for r in q('SELECT network FROM tt_networks WHERE slot_id=? ORDER BY added_at', slot_id)]
+    return (dict(v[0]) if v else None), nets
+
+
+def state_of(slot, day, now=None):
+    """closed | open | blocked (window now, setup missing) | scheduled | setup (future, setup missing)."""
+    now = now or _now()
+    a, b = window_of(slot, day)
+    v, nets = setup_of(slot['id'])
+    ready = bool(v and nets)
+    if now >= b:
+        return 'closed'
+    if now >= a:
+        return 'open' if ready else 'blocked'
+    return 'scheduled' if ready else 'setup'
+
+
+def slot(slot_id):
+    r = _h['q']('SELECT * FROM tt_slots WHERE id=?', slot_id)
+    if not r:
+        raise HTTPException(404, 'Class not found.')
+    return r[0]
+
+
+def parse_day(s):
+    try:
+        return date.fromisoformat(s)
+    except (TypeError, ValueError):
+        raise HTTPException(422, 'Use a valid date.')
+
+
+def occurrence(slot_id, day):
+    s = slot(slot_id)
+    if day.weekday() != s['weekday']:
+        raise HTTPException(404, 'This class is not on that day.')
+    return s
+
+
+def present_count(slot_id, day):
+    return _h['q']("SELECT COUNT(*) n FROM tt_attendance WHERE slot_id=? AND date=? AND status='present'",
+                   slot_id, day.isoformat())[0]['n']
+
+
+def registered_count():
+    return _h['q']('SELECT COUNT(*) n FROM tt_students')[0]['n']
+
+
+def item(s, day, now=None):
+    a, b = window_of(s, day)
+    v, nets = setup_of(s['id'])
+    return {'slot': s['id'], 'date': day.isoformat(), 'day': DAYS[s['weekday']], 'title': s['title'],
+            'trainer': s['trainer'], 'room': s['room'], 'start': s['start'], 'end': s['end'],
+            'opens': a.strftime('%H:%M'), 'closes': b.strftime('%H:%M'), 'state': state_of(s, day, now),
+            'location': bool(v), 'wifi': bool(nets), 'present': present_count(s['id'], day),
+            'registered': registered_count()}
+
+
+def open_classes(now=None):
+    """(slot, date) pairs whose window is open right now."""
+    now = now or _now()
+    out = []
+    for d in (now.date(), now.date() + timedelta(days=1)):     # a window can start before midnight
+        for s in _h['q']('SELECT * FROM tt_slots WHERE weekday=?', d.weekday()):
+            if state_of(s, d, now) == 'open':
+                out.append((s, d))
+    return out
+
+
+class ClassTarget:
+    """One training class on one date, as seen by the Upstride check-in (same methods as an event session)."""
+    kind = 'class'
+
+    def __init__(self, s, day):
+        self.s, self.day = s, day
+        self.id = f"class:{s['id']}:{day.isoformat()}"
+        self.session = 0
+        self.key = self.id
+        self.name = f"{s['title']} · {s['start']}–{s['end']}"
+
+    def require_open(self, finishing=False):
+        now = _now()
+        st = state_of(self.s, self.day, now)
+        if st == 'open':
+            return
+        a, b = window_of(self.s, self.day)
+        if finishing and st == 'closed' and now <= b + GRACE:
+            return
+        if st in ('blocked', 'setup'):
+            raise HTTPException(403, 'Attendance for this class is not set up yet. Ask the admin.')
+        if st == 'scheduled':
+            raise HTTPException(403, f"Attendance opens at {a:%H:%M}.")
+        raise HTTPException(403, f"Attendance closed at {b:%H:%M}.")
+
+    def student(self, reg):
+        reg = reg.strip().upper()
+        r = _h['q']('SELECT reg, name FROM tt_students WHERE reg=?', reg)
+        if not r:
+            raise HTTPException(404, 'Not registered for placement training.')
+        return r[0]
+
+    def already_present(self, reg):
+        r = _h['q']('SELECT status FROM tt_attendance WHERE slot_id=? AND date=? AND reg=?',
+                    self.s['id'], self.day.isoformat(), reg)
+        return bool(r and r[0]['status'] == 'present')
+
+    def check_network(self, request):
+        return network_in(setup_of(self.s['id'])[1], request)
+
+    def check_location(self, loc):
+        return location_in(setup_of(self.s['id'])[0], loc)
+
+    def phone_used_for(self, device):
+        r = _h['q']('SELECT reg FROM tt_device_marks WHERE slot_id=? AND date=? AND device=?',
+                    self.s['id'], self.day.isoformat(), device)
+        return r[0]['reg'] if r else None
+
+    def claim_phone(self, device, reg):
+        _h['x']('''INSERT INTO tt_device_marks(slot_id,date,device,reg,ts) VALUES(?,?,?,?,?)
+                   ON CONFLICT(slot_id,date,device) DO NOTHING''',
+                self.s['id'], self.day.isoformat(), device, reg, time.strftime('%Y-%m-%dT%H:%M:%S'))
+        return self.phone_used_for(device) == reg
+
+    def mark(self, reg, status, by):
+        mark(self.s['id'], self.day, reg, status, by)
+
+
+def target(raw):
+    """The class named by a 'class:<slot>:<date>' id (sent back by the check-in page)."""
+    try:
+        _, sid, d = raw.split(':')
+        s = occurrence(int(sid), date.fromisoformat(d))
+    except (ValueError, HTTPException):
+        raise HTTPException(422, 'Send back the class from the start step.')
+    return ClassTarget(s, date.fromisoformat(d))
+
+
+def open_targets_for(reg):
+    reg = reg.strip().upper()
+    if 'q' not in _h:                 # training not set up in this app
+        return []
+    if not _h['q']('SELECT 1 FROM tt_students WHERE reg=?', reg):
+        return []
+    return [ClassTarget(s, d) for s, d in open_classes()]
+
+
+def mark(slot_id, day, reg, status, by):
+    _h['x']('''INSERT INTO tt_attendance(slot_id,date,reg,status,time,marked_by) VALUES(?,?,?,?,?,?)
+               ON CONFLICT(slot_id,date,reg) DO UPDATE SET status=excluded.status, time=excluded.time,
+               marked_by=excluded.marked_by''',
+            slot_id, day.isoformat(), reg, status, _now().strftime('%H:%M:%S'), by)
+
+
+def register(app, h):
+    _h.update(h)
+    q, x, log, guard = h['q'], h['x'], h['log'], h['guard']
+    ENV = h.get('ENV', {})
+    x('''CREATE TABLE IF NOT EXISTS tt_students(reg TEXT PRIMARY KEY, name TEXT NOT NULL,
+           dept TEXT DEFAULT '', added_at TEXT NOT NULL)''')
+    x('''CREATE TABLE IF NOT EXISTS tt_slots(id INTEGER PRIMARY KEY, weekday INTEGER NOT NULL,
+           start TEXT NOT NULL, end TEXT NOT NULL, title TEXT NOT NULL, trainer TEXT DEFAULT '',
+           room TEXT DEFAULT '')''')
+    x('''CREATE TABLE IF NOT EXISTS tt_venue(slot_id INTEGER PRIMARY KEY REFERENCES tt_slots(id) ON DELETE CASCADE,
+           lat REAL NOT NULL, lng REAL NOT NULL, radius_m INTEGER NOT NULL, accuracy_m REAL NOT NULL,
+           samples INTEGER NOT NULL, updated_at TEXT NOT NULL)''')
+    x('''CREATE TABLE IF NOT EXISTS tt_networks(slot_id INTEGER NOT NULL REFERENCES tt_slots(id) ON DELETE CASCADE,
+           network TEXT NOT NULL, added_at TEXT NOT NULL, PRIMARY KEY(slot_id, network))''')
+    x('''CREATE TABLE IF NOT EXISTS tt_attendance(slot_id INTEGER NOT NULL REFERENCES tt_slots(id) ON DELETE CASCADE,
+           date TEXT NOT NULL, reg TEXT NOT NULL, status TEXT NOT NULL, time TEXT NOT NULL,
+           marked_by TEXT NOT NULL, PRIMARY KEY(slot_id, date, reg))''')
+    x('''CREATE TABLE IF NOT EXISTS tt_device_marks(slot_id INTEGER NOT NULL REFERENCES tt_slots(id) ON DELETE CASCADE,
+           date TEXT NOT NULL, device TEXT NOT NULL, reg TEXT NOT NULL, ts TEXT NOT NULL,
+           PRIMARY KEY(slot_id, date, device))''')
+
+    demo = (os.environ.get('TRAINING_DEMO') or ENV.get('TRAINING_DEMO') or 'true').lower() != 'false'
+    if demo and not q('SELECT 1 FROM tt_slots LIMIT 1') and not q('SELECT 1 FROM tt_students LIMIT 1'):
+        ts = time.strftime('%Y-%m-%dT%H:%M:%S')
+        for reg, name, dept in DEMO_STUDENTS:
+            x('INSERT INTO tt_students(reg,name,dept,added_at) VALUES(?,?,?,?)', reg, name, dept, ts)
+        for row in DEMO_SLOTS:
+            x('INSERT INTO tt_slots(weekday,start,end,title,trainer,room) VALUES(?,?,?,?,?,?)', *row)
+
+    ip = lambda request: client_ip(request) or '-'
+
+    # ---------- overview: timetable + upcoming windows ----------
+    @app.get('/api/training')
+    def overview(sid: str = Depends(guard)):
+        now = _now()
+        slots = q('SELECT * FROM tt_slots ORDER BY weekday, start')
+        upcoming = []
+        for i in range(UPCOMING_DAYS):
+            d = now.date() + timedelta(days=i)
+            for s in (t for t in slots if t["weekday"] == d.weekday()):
+                upcoming.append(item(s, d, now))
+        return {'now': now.isoformat(), 'today': DAYS[now.weekday()], 'days': DAYS,
+                'open_before': int(OPEN_BEFORE.total_seconds() // 60),
+                'close_after': int(CLOSE_AFTER.total_seconds() // 60),
+                'registered': registered_count(),
+                'slots': [{**s, 'day': DAYS[s['weekday']]} for s in slots],
+                'upcoming': upcoming}
+
+    # ---------- timetable ----------
+    class NewSlot(BaseModel):
+        weekday: int = Field(ge=0, le=6)
+        start: str = Field(pattern=r'^([01]\d|2[0-3]):[0-5]\d$')
+        end: str = Field(pattern=r'^([01]\d|2[0-3]):[0-5]\d$')
+        title: str = Field(min_length=1, max_length=60)
+        trainer: str = Field('', max_length=60)
+        room: str = Field('', max_length=60)
+
+    @app.post('/api/training/slots')
+    def add_slot(body: NewSlot, request: Request, sid: str = Depends(guard)):
+        if body.end <= body.start:
+            raise HTTPException(422, 'The class must end after it starts.')
+        clash = q('SELECT title FROM tt_slots WHERE weekday=? AND start<? AND end>?', body.weekday, body.end, body.start)
+        if clash:
+            raise HTTPException(409, f"Overlaps {clash[0]['title']}.")
+        new = x('INSERT INTO tt_slots(weekday,start,end,title,trainer,room) VALUES(?,?,?,?,?,?)',
+                body.weekday, body.start, body.end, body.title.strip(), body.trainer.strip(), body.room.strip())
+        log('tt_slot_added', f'{new} {DAYS[body.weekday]} {body.start}-{body.end} {body.title}', ip(request))
+        return {'id': new}
+
+    @app.delete('/api/training/slots/{slot_id}')
+    def delete_slot(slot_id: int, request: Request, sid: str = Depends(guard)):
+        s = slot(slot_id)
+        x('DELETE FROM tt_slots WHERE id=?', slot_id)
+        log('tt_slot_deleted', f"{slot_id} {s['title']}", ip(request))
+        return {'ok': True}
+
+    # ---------- one class on one date ----------
+    def details(slot_id, day, request):
+        s = occurrence(slot_id, day)
+        v, nets = setup_of(slot_id)
+        st = state_of(s, day)
+        marks = {r['reg']: r for r in q('SELECT reg, status, time, marked_by FROM tt_attendance WHERE slot_id=? AND date=?',
+                                         slot_id, day.isoformat())}
+        students = []
+        for r in q('SELECT reg, name, dept FROM tt_students ORDER BY reg'):
+            m = marks.get(r['reg'])
+            status = m['status'] if m else ('absent' if st == 'closed' else 'pending')
+            students.append({**r, 'status': status, 'time': m['time'] if m else '', 'by': m['marked_by'] if m else ''})
+        mine = network_of(client_ip(request))
+        return {**item(s, day), 'venue': v, 'networks': nets, 'your_network': mine,
+                'on_wifi': bool(mine and mine in nets), 'max_accuracy': MAX_ACCURACY,
+                'default_radius': DEFAULT_RADIUS, 'students': students,
+                'absent': sum(1 for t in students if t["status"] == "absent")}
+
+    @app.get('/api/training/classes/{slot_id}/{day}')
+    def get_class(slot_id: int, day: str, request: Request, sid: str = Depends(guard)):
+        return details(slot_id, parse_day(day), request)
+
+    class Mark(BaseModel):
+        reg: str = Field(max_length=20)
+        status: str = Field(pattern=r'^(present|absent)$')
+
+    @app.post('/api/training/classes/{slot_id}/{day}/mark')
+    def mark_one(slot_id: int, day: str, body: Mark, request: Request, sid: str = Depends(guard)):
+        d = parse_day(day)
+        occurrence(slot_id, d)
+        reg = body.reg.strip().upper()
+        if not q('SELECT 1 FROM tt_students WHERE reg=?', reg):
+            raise HTTPException(404, 'Student not found.')
+        mark(slot_id, d, reg, body.status, 'Admin')
+        log('tt_mark', f'{slot_id}/{d} {reg} {body.status}', ip(request))
+        return details(slot_id, d, request)
+
+    # ---------- location and Wi-Fi for a slot (kept for every week) ----------
+    class SetVenue(BaseModel):
+        lat: float = Field(ge=-90, le=90)
+        lng: float = Field(ge=-180, le=180)
+        radius: int = Field(DEFAULT_RADIUS, ge=RADIUS_MIN, le=RADIUS_MAX)
+        accuracy: float = Field(gt=0, le=10000)
+        samples: int = Field(1, ge=1, le=1000)
+        date: str
+
+    @app.put('/api/training/slots/{slot_id}/venue')
+    def set_venue(slot_id: int, body: SetVenue, request: Request, sid: str = Depends(guard)):
+        slot(slot_id)
+        x('''INSERT INTO tt_venue(slot_id,lat,lng,radius_m,accuracy_m,samples,updated_at) VALUES(?,?,?,?,?,?,?)
+             ON CONFLICT(slot_id) DO UPDATE SET lat=excluded.lat, lng=excluded.lng, radius_m=excluded.radius_m,
+               accuracy_m=excluded.accuracy_m, samples=excluded.samples, updated_at=excluded.updated_at''',
+          slot_id, round(body.lat, 7), round(body.lng, 7), body.radius, round(body.accuracy, 1), body.samples,
+          time.strftime('%Y-%m-%dT%H:%M:%S'))
+        log('tt_venue_set', f'{slot_id} {body.lat:.6f},{body.lng:.6f} r={body.radius}m', ip(request))
+        return details(slot_id, parse_day(body.date), request)
+
+    class SetRadius(BaseModel):
+        radius: int = Field(ge=RADIUS_MIN, le=RADIUS_MAX)
+        date: str
+
+    @app.patch('/api/training/slots/{slot_id}/venue')
+    def set_radius(slot_id: int, body: SetRadius, request: Request, sid: str = Depends(guard)):
+        slot(slot_id)
+        if not setup_of(slot_id)[0]:
+            raise HTTPException(409, 'Set the location first.')
+        x('UPDATE tt_venue SET radius_m=? WHERE slot_id=?', body.radius, slot_id)
+        return details(slot_id, parse_day(body.date), request)
+
+    @app.delete('/api/training/slots/{slot_id}/venue')
+    def clear_venue(slot_id: int, day: str, request: Request, sid: str = Depends(guard)):
+        slot(slot_id)
+        x('DELETE FROM tt_venue WHERE slot_id=?', slot_id)
+        log('tt_venue_cleared', str(slot_id), ip(request))
+        return details(slot_id, parse_day(day), request)
+
+    @app.post('/api/training/slots/{slot_id}/networks')
+    def add_network(slot_id: int, day: str, request: Request, sid: str = Depends(guard)):
+        slot(slot_id)
+        net = network_of(client_ip(request))
+        if not net:
+            raise HTTPException(422, 'No public address seen. Open Argus through its https address on the class Wi-Fi.')
+        nets = setup_of(slot_id)[1]
+        if net not in nets:
+            if len(nets) >= MAX_NETWORKS:
+                raise HTTPException(409, f'At most {MAX_NETWORKS} networks. Clear them and add again.')
+            x('INSERT INTO tt_networks(slot_id,network,added_at) VALUES(?,?,?)',
+              slot_id, net, time.strftime('%Y-%m-%dT%H:%M:%S'))
+            log('tt_wifi_added', f'{slot_id} {net}', ip(request))
+        return details(slot_id, parse_day(day), request)
+
+    @app.delete('/api/training/slots/{slot_id}/networks')
+    def clear_networks(slot_id: int, day: str, request: Request, sid: str = Depends(guard)):
+        slot(slot_id)
+        x('DELETE FROM tt_networks WHERE slot_id=?', slot_id)
+        log('tt_wifi_cleared', str(slot_id), ip(request))
+        return details(slot_id, parse_day(day), request)

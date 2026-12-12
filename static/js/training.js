@@ -1,0 +1,292 @@
+/* Placement training page: weekly timetable, automatic attendance windows, and class details
+   (location, Wi-Fi, students). Windows open and close on the server's clock; this page refreshes itself. */
+(() => {
+  "use strict";
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  const STATE = { open: "Open", scheduled: "Scheduled", setup: "Needs setup", blocked: "Not ready", closed: "Closed" };
+  const RADII = [20, 30, 50, 75, 100, 150, 200];
+  const SAMPLE_MS = 15000;
+  const ICON_PIN = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z"/></svg>';
+  const ICON_WIFI = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1"/></svg>';
+
+  let data = null, cur = null, filter = "all", sampling = false;
+
+  /* ---------- helpers ---------- */
+  function toast(msg) {
+    const t = $("#toast");
+    t.textContent = msg; t.classList.add("show");
+    clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("show"), 3200);
+  }
+  async function api(path, opts) {
+    const res = await fetch("/api" + path, Object.assign({ credentials: "same-origin" }, opts || {}));
+    if (res.status === 401) { location.href = "/"; throw new Error("Signed out"); }
+    let body = null; try { body = await res.json(); } catch (e) { /* no body */ }
+    if (!res.ok) throw new Error(body && typeof body.detail === "string" ? body.detail : "Request failed (" + res.status + ")");
+    return body;
+  }
+  const send = (method, path, body) => api(path, {
+    method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined,
+  });
+  const fail = (err) => { if (err.message !== "Signed out") toast(err.message); };
+  const statePill = (s) => `<span class="state" data-s="${esc(s)}">${STATE[s] || s}</span>`;
+
+  function dayLabel(iso) {
+    const d = new Date(iso + "T00:00:00"), t = new Date(); t.setHours(0, 0, 0, 0);
+    const diff = Math.round((d - t) / 86400000);
+    if (diff === 0) return "Today";
+    if (diff === 1) return "Tomorrow";
+    return d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  }
+
+  /* ---------- overview ---------- */
+  async function load() {
+    try { data = await api("/training"); render(); } catch (err) { fail(err); }
+  }
+
+  function render() {
+    const now = new Date(data.now);
+    $("#ttClock").textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+    // timetable: Mon-Sat, plus Sunday only when it has classes
+    const days = data.days.filter((d, i) => i < 6 || data.slots.some((s) => s.weekday === i));
+    const grid = $("#ttGrid");
+    grid.style.setProperty("--cols", days.length);
+    const hm = now.toTimeString().slice(0, 5);
+    grid.innerHTML = days.map((name) => {
+      const i = data.days.indexOf(name);
+      const slots = data.slots.filter((s) => s.weekday === i);
+      const today = name === data.today;
+      return `<div class="tt-day${today ? " today" : ""}">
+        <div class="tt-day-name">${name}</div>
+        ${slots.length ? slots.map((s) => `
+          <button type="button" class="tt-slot${today && s.start <= hm && hm < s.end ? " now" : ""}" data-slot="${s.id}">
+            <span class="t">${s.start}–${s.end}</span>
+            <span class="n">${esc(s.title)}</span>
+            ${s.room ? `<span class="r">${esc(s.room)}</span>` : ""}
+          </button>`).join("") : '<div class="tt-empty">—</div>'}
+      </div>`;
+    }).join("");
+
+    // schedule list, grouped by day
+    const list = $("#upList");
+    if (!data.upcoming.length) { list.innerHTML = '<li class="up-empty">No classes</li>'; return; }
+    let last = "", html = "";
+    for (const u of data.upcoming) {
+      if (u.date !== last) { html += `<li class="up-day">${dayLabel(u.date)}</li>`; last = u.date; }
+      const count = u.state === "open" || u.state === "closed" ? `<span class="up-count">${u.present}/${u.registered}</span>` : "";
+      html += `<li class="up-item is-${u.state}">
+        <div class="up-time">${u.opens}<small>– ${u.closes}</small></div>
+        <div class="up-main">
+          <span class="up-name">${esc(u.title)}</span>
+          <span class="up-tags">${statePill(u.state)}
+            <span class="up-ready"><i class="${u.location ? "on" : ""}" title="Location">${ICON_PIN}</i><i class="${u.wifi ? "on" : ""}" title="Wi-Fi">${ICON_WIFI}</i></span>
+            ${count}</span>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" data-open="${u.slot}|${u.date}">Details</button>
+      </li>`;
+    }
+    list.innerHTML = html;
+  }
+
+  $("#upList").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-open]"); if (!b) return;
+    const [slot, date] = b.dataset.open.split("|");
+    openClass(+slot, date);
+  });
+  $("#ttGrid").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-slot]"); if (!b) return;
+    const id = +b.dataset.slot;
+    const next = data.upcoming.find((u) => u.slot === id && u.state !== "closed") || data.upcoming.find((u) => u.slot === id);
+    if (next) openClass(id, next.date);
+  });
+
+  /* ---------- class details ---------- */
+  async function openClass(slot, date) {
+    try {
+      cur = await api(`/training/classes/${slot}/${date}`);
+      filter = "all"; $("#dSearch").value = "";
+      $$(".chip").forEach((c) => c.classList.toggle("active", c.dataset.f === "all"));
+      $("#dBackdrop").hidden = false;
+      renderClass();
+    } catch (err) { fail(err); }
+  }
+  function closeClass() { $("#dBackdrop").hidden = true; cur = null; }
+  async function reloadClass() {
+    if (!cur) return;
+    try { cur = await api(`/training/classes/${cur.slot}/${cur.date}`); renderClass(); } catch (err) { fail(err); }
+  }
+
+  function renderClass() {
+    const c = cur;
+    $("#dTitle").textContent = c.title;
+    $("#dState").outerHTML = `<span class="state" id="dState" data-s="${c.state}">${STATE[c.state]}</span>`;
+    $("#dMeta").innerHTML = [dayLabel(c.date), `${c.start}–${c.end}`, c.room, c.trainer].filter(Boolean)
+      .map((t) => `<span>${esc(t)}</span>`).join("");
+    const present = c.students.filter((s) => s.status === "present").length;
+    const pending = c.students.filter((s) => s.status === "pending").length;
+    $("#sReg").textContent = c.registered;
+    $("#sPresent").textContent = present;
+    $("#sAbsent").textContent = c.state === "closed" ? c.absent : "—";
+    $("#sWindow").textContent = `${c.opens}–${c.closes}`;
+    $("#cAll").textContent = c.students.length;
+    $("#cPresent").textContent = present;
+    $("#cAbsent").textContent = c.absent;
+    $("#cPending").textContent = pending;
+
+    // location
+    const v = c.venue;
+    $("#locTile").dataset.on = v ? "1" : "0";
+    $("#locState").textContent = sampling ? "Reading…" : v ? `${v.radius_m} m` : "Not set";
+    $("#locVal").textContent = v ? `${v.lat.toFixed(5)}, ${v.lng.toFixed(5)} · ±${Math.round(v.accuracy_m)} m` : "";
+    const r = $("#locRadius");
+    if (!r.options.length) r.innerHTML = RADII.map((x) => `<option value="${x}">${x} m</option>`).join("");
+    r.value = String(v ? v.radius_m : c.default_radius);
+    $("#locMap").hidden = !v;
+    if (v) $("#locMap").href = `https://www.google.com/maps?q=${v.lat},${v.lng}`;
+    $("#locSet").disabled = sampling;
+    $("#locClear").disabled = !v || sampling;
+
+    // wi-fi
+    $("#wifiTile").dataset.on = c.networks.length ? "1" : "0";
+    $("#wifiState").textContent = c.networks.length ? (c.on_wifi ? "Connected" : `${c.networks.length} saved`) : "Not set";
+    $("#wifiVal").textContent = c.networks.join(" · ");
+    $("#wifiClear").disabled = !c.networks.length;
+
+    renderRows();
+  }
+
+  function renderRows() {
+    const q = $("#dSearch").value.trim().toLowerCase();
+    const rows = cur.students.filter((s) => (filter === "all" || s.status === filter) &&
+      (!q || s.reg.toLowerCase().includes(q) || s.name.toLowerCase().includes(q)));
+    $("#dRows").innerHTML = rows.length ? rows.map((s) => `
+      <tr>
+        <td class="reg">${esc(s.reg)}</td>
+        <td class="name">${esc(s.name)}</td>
+        <td><span class="pill ${esc(s.status)}">${s.status[0].toUpperCase() + s.status.slice(1)}</span></td>
+        <td class="reg">${esc(s.time ? s.time.slice(0, 5) : "")}</td>
+        <td class="right">${s.status === "present"
+          ? `<button class="btn btn-ghost btn-sm flip" data-reg="${esc(s.reg)}" data-to="absent">Mark absent</button>`
+          : `<button class="btn btn-outline btn-sm flip" data-reg="${esc(s.reg)}" data-to="present">Mark present</button>`}</td>
+      </tr>`).join("") : '<tr><td colspan="5" class="empty-row">No students</td></tr>';
+  }
+
+  $("#dRows").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-reg]"); if (!b) return;
+    b.disabled = true;
+    try {
+      cur = await send("POST", `/training/classes/${cur.slot}/${cur.date}/mark`, { reg: b.dataset.reg, status: b.dataset.to });
+      renderClass(); load();
+    } catch (err) { fail(err); b.disabled = false; }
+  });
+  $$(".chip").forEach((c) => c.addEventListener("click", () => {
+    filter = c.dataset.f;
+    $$(".chip").forEach((x) => x.classList.toggle("active", x === c));
+    renderRows();
+  }));
+  $("#dSearch").addEventListener("input", renderRows);
+  $("#dClose").addEventListener("click", closeClass);
+  $("#dBackdrop").addEventListener("click", (e) => { if (e.target.id === "dBackdrop") closeClass(); });
+
+  /* location: average this device's readings for a few seconds (more accurate readings count more) */
+  function sample(maxAccuracy) {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) return reject(new Error("This browser cannot read location."));
+      if (!window.isSecureContext) return reject(new Error("Location needs the https address of Argus."));
+      const got = [];
+      const id = navigator.geolocation.watchPosition(
+        (p) => got.push({ lat: p.coords.latitude, lng: p.coords.longitude, acc: Math.max(1, p.coords.accuracy) }),
+        (err) => { if (err.code === err.PERMISSION_DENIED) { done(); reject(new Error("Location permission was blocked.")); } },
+        { enableHighAccuracy: true, maximumAge: 0, timeout: SAMPLE_MS },
+      );
+      const timer = setTimeout(() => {
+        done();
+        const good = got.filter((g) => g.acc <= maxAccuracy);
+        if (!good.length) return reject(new Error(got.length ? "Location is too imprecise here. Turn on precise location." : "No location readings."));
+        let w = 0, lat = 0, lng = 0;
+        for (const g of good) { const k = 1 / (g.acc * g.acc); w += k; lat += g.lat * k; lng += g.lng * k; }
+        const accs = good.map((g) => g.acc).sort((a, b) => a - b);
+        resolve({ lat: lat / w, lng: lng / w, accuracy: accs[Math.floor(accs.length / 2)], samples: good.length });
+      }, SAMPLE_MS);
+      function done() { clearTimeout(timer); navigator.geolocation.clearWatch(id); }
+    });
+  }
+
+  $("#locSet").addEventListener("click", async () => {
+    const c = cur; sampling = true; renderClass();
+    try {
+      const p = await sample(c.max_accuracy || 100);
+      cur = await send("PUT", `/training/slots/${c.slot}/venue`, {
+        lat: p.lat, lng: p.lng, accuracy: p.accuracy, samples: p.samples, radius: +$("#locRadius").value, date: c.date,
+      });
+      toast("Location saved"); load();
+    } catch (err) { fail(err); }
+    finally { sampling = false; if (cur) renderClass(); }
+  });
+  $("#locRadius").addEventListener("change", async () => {
+    if (!cur || !cur.venue) return;
+    try { cur = await send("PATCH", `/training/slots/${cur.slot}/venue`, { radius: +$("#locRadius").value, date: cur.date }); renderClass(); }
+    catch (err) { fail(err); }
+  });
+  $("#locClear").addEventListener("click", async () => {
+    if (!confirm("Clear the location? Attendance will not open until it is set again.")) return;
+    try { cur = await send("DELETE", `/training/slots/${cur.slot}/venue?day=${cur.date}`); renderClass(); load(); } catch (err) { fail(err); }
+  });
+  $("#wifiAdd").addEventListener("click", async () => {
+    try { cur = await send("POST", `/training/slots/${cur.slot}/networks?day=${cur.date}`); renderClass(); load(); toast("Wi-Fi saved"); }
+    catch (err) { fail(err); }
+  });
+  $("#wifiClear").addEventListener("click", async () => {
+    if (!confirm("Clear the Wi-Fi? Attendance will not open until it is set again.")) return;
+    try { cur = await send("DELETE", `/training/slots/${cur.slot}/networks?day=${cur.date}`); renderClass(); load(); } catch (err) { fail(err); }
+  });
+  $("#dRemove").addEventListener("click", async () => {
+    if (!confirm(`Remove ${cur.title} (${cur.day} ${cur.start}) from the timetable? Its attendance records are deleted too.`)) return;
+    try { await send("DELETE", `/training/slots/${cur.slot}`); closeClass(); load(); toast("Class removed"); } catch (err) { fail(err); }
+  });
+
+  /* ---------- add class ---------- */
+  const addModal = $("#addModal");
+  const openAdd = () => {
+    $("#aDay").innerHTML = data.days.map((d, i) => `<option value="${i}"${d === data.today ? " selected" : ""}>${d}</option>`).join("");
+    $("#addError").hidden = true;
+    addModal.hidden = false; requestAnimationFrame(() => addModal.classList.add("open"));
+    $("#aTitle").focus();
+  };
+  const closeAdd = () => { addModal.classList.remove("open"); setTimeout(() => { addModal.hidden = true; }, 180); };
+  $("#addBtn").addEventListener("click", () => data && openAdd());
+  $("#addClose").addEventListener("click", closeAdd);
+  $("#addCancel").addEventListener("click", closeAdd);
+  addModal.addEventListener("click", (e) => { if (e.target === addModal) closeAdd(); });
+  $("#addForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const body = {
+      weekday: +$("#aDay").value, start: $("#aStart").value, end: $("#aEnd").value,
+      title: $("#aTitle").value.trim(), trainer: $("#aTrainer").value.trim(), room: $("#aRoom").value.trim(),
+    };
+    const err = $("#addError");
+    if (!body.title) { err.textContent = "Enter the class name."; err.hidden = false; return; }
+    try { await send("POST", "/training/slots", body); closeAdd(); e.target.reset(); load(); toast("Class added"); }
+    catch (x) { err.textContent = x.message; err.hidden = false; }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (!addModal.hidden) closeAdd(); else if (cur) closeClass();
+  });
+
+  /* ---------- nav ---------- */
+  const navToggle = $("#navToggle"), navLinks = $("#navLinks");
+  navToggle.addEventListener("click", () => navToggle.setAttribute("aria-expanded", String(navLinks.classList.toggle("open"))));
+  const pMenu = $("#profileMenu"), pBtn = $("#profileBtn");
+  pBtn.addEventListener("click", (e) => { e.stopPropagation(); pBtn.setAttribute("aria-expanded", String(pMenu.classList.toggle("open"))); });
+  document.addEventListener("click", (e) => { if (!pMenu.contains(e.target)) { pMenu.classList.remove("open"); pBtn.setAttribute("aria-expanded", "false"); } });
+
+  /* windows follow the clock: refresh the page data and the open class */
+  load();
+  setInterval(load, 20000);
+  setInterval(() => { if (cur && !sampling) reloadClass(); }, 15000);
+})();
