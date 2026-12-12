@@ -8,7 +8,6 @@ FastAPI web application for KARE ACM event attendance using InsightFace (`buffal
 - **Registration Import**: Single-file upload (`.xlsx`, `.xls`, `.csv`, `.numbers`, `.pdf`, `.doc`, `.docx`) extracting student fields (`team_no`, `register_no`, `name`, `year`, `dept`, `section`, `phone`, `email`) and enrolling embedded/linked photos with blur, resolution, and duplicate-face checks.
 - **Live Recognition & Manual Entry**: Real-time webcam scanning (`Start` / `Pause` / `Stop`), `Yet to be reviewed` handling for low-confidence or unscanned entries, manual lookup, and walk-in registration.
 - **Export & Permanent History**: Multi-session CSV export grouped by `Team no`, plus a permanent **History** page with session inspection and downloads.
-- **Help Guide**: Built-in admin guide covering camera flow, manual entry, troubleshooting, and FAQ.
 
 ## Project Structure
 ```text
@@ -20,7 +19,7 @@ face-attendance/
 ├── roster_parser.py        # Multi-format registration and photo extractor
 ├── make_password_hash.py   # Generates .env with ADMIN_USER and ADMIN_PASSWORD_HASH
 ├── requirements.txt
-├── templates/              # login.html, attendance.html, history.html, help.html
+├── templates/              # login.html, attendance.html, history.html
 └── static/                 # css/, js/, img/
 ```
 

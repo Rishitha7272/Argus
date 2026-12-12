@@ -313,11 +313,6 @@ def attendance_page(request: Request):
 def history_page(request: Request):
     return page('history.html') if session_id(request) else RedirectResponse('/', 303)
 
-@app.get('/help')
-@app.get('/help.html')
-def help_page(request: Request):
-    return page('help.html') if session_id(request) else RedirectResponse('/', 303)
-
 @app.get('/change-password')
 def change_password_redirect(request: Request):
     return RedirectResponse('/attendance#change-password', 303) if session_id(request) else RedirectResponse('/', 303)
