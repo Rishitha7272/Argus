@@ -28,6 +28,22 @@ Why this stops a friend marking others:
   ("This phone has already checked in another student for this session").
 - A pass works for one check-in only, expires after 5 minutes, and nobody without the secret can make one.
 
+## At the venue (location check)
+
+If the admin sets a **venue** for the event (Attendance page → **Venue location** → stand in the hall →
+**Set venue here**), Argus also checks where the phone is:
+- The page reads the phone's location (best reading within ~8 s) and sends `location: {lat, lng, accuracy}`
+  with `/api/upstride/start`. Upstride asks the browser for location permission first.
+- Argus allows the check-in if `distance <= radius + min(accuracy, radius)`. `accuracy` is the phone's own
+  error estimate, so a student inside the hall isn't refused because indoor GPS drifts; the allowance is capped,
+  so nobody further than 2 × radius gets in. Readings less precise than 100 m are refused.
+- "Set venue here" averages the admin device's readings for 15 s (more accurate readings count more).
+  Radius is 50 m by default (20–200 m in the dashboard). No venue set = no location check.
+- Refusals are recorded as `upstride_outside` in the audit log (with the reported position); accepted check-ins
+  record the distance.
+- **Limit:** the position comes from the student's device. Fake-GPS apps and browser developer tools can report
+  any location, and a web page can't detect that. This stops casual check-ins from home, not a determined cheat.
+
 ## Set up
 
 **1. Make the shared secret (once)** on the Argus laptop:
@@ -75,12 +91,12 @@ A `challenge` reply means the pass and setup are right.
 
 | Step | Request | Reply |
 |---|---|---|
-| Start | `POST /api/upstride/start` JSON `{"pass": "..."}` | `{"status":"challenge","name","event":{"id","name","session"},"token","order"}` or `{"status":"already","name"}` |
+| Start | `POST /api/upstride/start` JSON `{"pass": "...", "location": {"lat", "lng", "accuracy"}}` | `{"status":"challenge","name","event":{"id","name","session"},"token","order"}` or `{"status":"already","name"}` |
 | Finish | `POST /api/upstride/finish` form: `pass`, `token`, `event`, `session`, photos `front`, `left`, `right`, `blink1`, `blink2` | `{"job","status":"queued","position","wait"}`: a place in the face-check line |
 | Result | `GET /api/upstride/result/<job>` every ~2 s | `{"status":"queued","position","wait"}` / `{"status":"checking"}`, then `{"status":"present"\|"already"\|"failed","name","reason"?}` |
 
 Errors come back as `{"detail": "readable message"}`: 401 bad or expired pass, 403 attendance closed, wrong
-website or phone already used for another student, 404 student not registered for the event, 409 pass already used or more than one session open, 429 too many
+website, phone already used for another student, outside the venue or location too imprecise, 404 student not registered for the event, 409 pass already used or more than one session open, 429 too many
 tries, 503 secret not set on Argus.
 
 **Pass format:** `v1.<base64url(JSON)>.<base64url(HMAC-SHA256(secret, "v1." + JSON part))>` with JSON

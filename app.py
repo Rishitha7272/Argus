@@ -805,6 +805,10 @@ import window_api
 window_api.register(app, globals())
 
 # ---------- student check-in from the Upstride website (signed passes, no Argus login) ----------
+# ---------- venue geofence for Upstride check-ins ----------
+import venue_api
+venue_api.register(app, globals())
+
 import upstride_api
 upstride_api.register(app, globals(), liveness_shared)
 

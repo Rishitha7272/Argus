@@ -1,0 +1,13 @@
+/* Venue geofence box (under the attendance window box) */
+.venue { margin-bottom: 16px; padding: 14px 16px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--primary-50); }
+.venue-head { display: flex; align-items: center; gap: 10px; color: var(--ink); }
+.venue-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--absent); flex: none; }
+.venue[data-state="on"] { background: var(--present-bg); border-color: transparent; }
+.venue[data-state="on"] .venue-dot { background: var(--present); }
+.venue-info { margin: 6px 0 10px; font-size: .88rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.venue-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.venue-radius { margin: 0; display: flex; align-items: center; gap: 6px; font-size: .85rem; font-weight: 600; color: var(--muted); }
+.venue select { width: auto; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; font: inherit; color: var(--ink); background: #fff; }
+.venue-map { font-size: .88rem; font-weight: 600; color: var(--primary); }
+.venue .btn-danger { margin-left: auto; }
+.venue .btn:disabled { opacity: .45; cursor: not-allowed; }

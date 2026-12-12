@@ -17,6 +17,9 @@ Pass format (see upstride_pass.py and docs/upstride/):
               "exp": <unix seconds>, "nonce": "<random>",
               "event": <Argus event id, optional>, "session": <0-based session, optional>}
 
+At the venue: if the admin set a venue for the event, the page sends the phone's location to /start and
+Argus refuses phones outside it (venue_api.py).
+
 One phone, one student: Upstride keeps a permanent random id for each phone in its own cookie and
 puts it in the pass. Argus refuses a pass whose phone already checked in a different student in
 the same event session.
@@ -36,6 +39,7 @@ from pydantic import BaseModel, Field
 from liveness import check_liveness, new_challenge
 from face_queue import face_queue
 from liveness_api import MAX_FRAME_BYTES, decode_frames, read_uploads
+from venue_api import Location, check_location
 from window_api import require_open, window_state
 
 PLACEHOLDER_ORIGIN = 'https://upstride.example.com'   # replace in .env once Upstride is live
@@ -169,6 +173,8 @@ def register(app, h, shared):
     class Start(BaseModel):
         # "pass" is a Python keyword, so the field is named pass_ and read from "pass".
         pass_: str = Field(alias='pass', max_length=1024)
+        # The phone's position {lat, lng, accuracy}; checked against the event's venue (venue_api.py).
+        location: Location | None = None
 
     @app.post('/api/upstride/start')
     def upstride_start(body: Start, request: Request):
@@ -187,9 +193,17 @@ def register(app, h, shared):
             raise HTTPException(403, ONE_PER_PHONE)
         if already_present(eid, ses, s['reg']):
             return {'status': 'already', 'name': s['name']}
+        try:
+            dist = check_location(eid, body.location)
+        except HTTPException as e:
+            where_at = (f"{body.location.lat:.6f},{body.location.lng:.6f} ±{body.location.accuracy:.0f}m"
+                        if body.location else 'no location')
+            log('upstride_outside', f"{eid}/{ses} {s['reg']} {where_at}", ip(request))
+            raise e
         name = q('SELECT name FROM events WHERE id=?', eid)[0]['name']
         ch = new_challenge(s['reg'], f'{eid}/{ses}')
-        log('upstride_start', f"{eid}/{ses} {s['reg']}", ip(request))
+        at = f' at {round(dist)} m' if dist is not None else ''
+        log('upstride_start', f"{eid}/{ses} {s['reg']}{at}", ip(request))
         return {'status': 'challenge', 'name': s['name'],
                 'event': {'id': eid, 'name': name, 'session': ses}, **ch}
 
