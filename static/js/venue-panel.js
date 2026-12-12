@@ -1,6 +1,8 @@
-/* Venue geofence controls, shown under the attendance window box.
-   "Set venue here" averages this device's location readings for a few seconds (more accurate readings count
-   more) and saves that centre and the chosen radius for the event. Upstride check-ins from outside are refused. */
+/* Venue checks for Upstride check-ins, shown under the attendance window box.
+   Location: "Set venue here" averages this device's location readings for a few seconds (more accurate readings
+   count more) and saves that centre and the chosen radius. Check-ins from outside are refused.
+   Wi-Fi: "Add this network" saves the public internet address of the network this device is on (connect it to
+   the venue Wi-Fi first). Check-ins from any other network are refused. Each check applies when it is set. */
 (() => {
   "use strict";
   const $ = (s) => document.querySelector(s);
@@ -27,6 +29,18 @@
       </label>
       <a class="venue-map" id="venueMap" target="_blank" rel="noopener noreferrer" hidden>View on map</a>
       <button type="button" class="btn btn-danger btn-sm" id="venueClear">Turn off</button>
+    </div>
+    <div class="venue-sep" aria-hidden="true"></div>
+    <div class="venue-head">
+      <span class="venue-dot" id="wifiDot" aria-hidden="true"></span>
+      <strong id="wifiState">Venue Wi-Fi</strong>
+    </div>
+    <p class="venue-info" id="wifiInfo" aria-live="polite"></p>
+    <ul class="venue-nets" id="wifiList"></ul>
+    <div class="venue-row">
+      <button type="button" class="btn btn-primary btn-sm" id="wifiAdd">Add this network</button>
+      <span class="venue-you" id="wifiYou"></span>
+      <button type="button" class="btn btn-danger btn-sm" id="wifiClear">Clear</button>
     </div>`;
   anchor.after(box);
 
@@ -79,10 +93,37 @@
     }
   }
 
+  function renderWifi() {
+    const state = $("#wifiState"), info = $("#wifiInfo"), list = $("#wifiList"), you = $("#wifiYou"), dot = $("#wifiDot");
+    const e = ev();
+    $("#wifiAdd").disabled = !e;
+    $("#wifiClear").disabled = !e || !v || !v.networks || !v.networks.length;
+    list.innerHTML = "";
+    if (!e || !v) { state.textContent = "Venue Wi-Fi"; info.textContent = ""; you.textContent = ""; dot.dataset.on = "0"; return; }
+    const nets = v.networks || [];
+    dot.dataset.on = nets.length ? "1" : "0";
+    if (nets.length) {
+      state.textContent = `Wi-Fi check on · ${nets.length} network${nets.length > 1 ? "s" : ""}`;
+      info.textContent = "Students must be connected to the venue Wi-Fi. Mobile data, VPNs and iCloud Private Relay are refused.";
+      for (const n of nets) {
+        const li = document.createElement("li");
+        li.textContent = n + (n.includes(":") ? "  (IPv6)" : "  (IPv4)");
+        list.appendChild(li);
+      }
+    } else {
+      state.textContent = "Wi-Fi check off";
+      info.textContent = "Connect this device to the venue Wi-Fi, open Argus through its https address, and tap \u201cAdd this network\u201d. " +
+        "Use a router with its own internet connection: on campus-wide Wi-Fi everyone shares the same address.";
+    }
+    you.textContent = !v.your_network ? "This device: no public address (open Argus through its https address)"
+      : v.on_venue_wifi ? "This device is on the venue Wi-Fi \u2713"
+      : `This device: ${v.your_network}`;
+  }
+
   async function load() {
     const e = ev();
-    if (!e) { v = null; render(); return; }
-    try { v = await api(`/events/${e.id}/venue`); render(); }
+    if (!e) { v = null; render(); renderWifi(); return; }
+    try { v = await api(`/events/${e.id}/venue`); render(); renderWifi(); }
     catch (err) { if (err.message !== "Signed out") toast(err.message); }
   }
 
@@ -141,6 +182,21 @@
     const e = ev();
     if (!e || !v || !v.set) return;   // used when the venue is set next
     try { v = await send("PATCH", `/events/${e.id}/venue`, { radius: parseInt($("#venueRadius").value, 10) }); render(); toast("Radius saved."); }
+    catch (err) { if (err.message !== "Signed out") toast(err.message); }
+  });
+
+  $("#wifiAdd").addEventListener("click", async () => {
+    const e = ev();
+    if (!e) return toast("Choose an event first.");
+    try { v = await send("POST", `/events/${e.id}/venue/networks`); render(); renderWifi(); toast("Venue Wi-Fi network added."); }
+    catch (err) { if (err.message !== "Signed out") toast(err.message); }
+  });
+
+  $("#wifiClear").addEventListener("click", async () => {
+    const e = ev();
+    if (!e) return;
+    if (!window.confirm("Clear the venue Wi-Fi networks? Students will be able to check in from any network.")) return;
+    try { v = await send("DELETE", `/events/${e.id}/venue/networks`); render(); renderWifi(); toast("Wi-Fi check turned off."); }
     catch (err) { if (err.message !== "Signed out") toast(err.message); }
   });
 

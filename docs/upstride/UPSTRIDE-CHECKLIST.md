@@ -137,7 +137,8 @@ Argus marks attendance only if **all** of these hold:
 3. The event is live and its attendance window is open.
 4. The student is on that event's roster.
 5. This phone hasn't checked in a different student in this session.
-5a. If the event has a venue set: the phone's location is within the venue radius.
+5a. If the event has a venue location set: the phone's location is within the venue radius.
+5b. If the event has a venue Wi-Fi set: the check-in comes from that router's public internet address.
 6. The face matches the student's registered photo and passes the liveness steps.
 
 Limits: 5 tries per pass, 10 tries per student per 10 minutes.
@@ -155,6 +156,7 @@ Limits: 5 tries per pass, 10 tries per student per 10 minutes.
 | Too many tries | Wait a few minutes. |
 | You are about N m from the venue | The phone is outside the venue radius. |
 | Your location is too imprecise | Turn on Precise Location / GPS; move near a window. |
+| Connect to the venue Wi-Fi | Not on the venue router (mobile data, VPN, iCloud Private Relay, another network). |
 | Allow location access | The browser blocked location; allow it for the Upstride site. |
 | Argus is very busy right now | More than 400 checks waiting. Wait a minute and try again. |
 

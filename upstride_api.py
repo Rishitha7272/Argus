@@ -17,8 +17,9 @@ Pass format (see upstride_pass.py and docs/upstride/):
               "exp": <unix seconds>, "nonce": "<random>",
               "event": <Argus event id, optional>, "session": <0-based session, optional>}
 
-At the venue: if the admin set a venue for the event, the page sends the phone's location to /start and
-Argus refuses phones outside it (venue_api.py).
+At the venue (venue_api.py): if the admin added the venue Wi-Fi, /start is accepted only from that router's
+public IP; if the admin set a venue location, the page sends the phone's location and Argus refuses phones
+outside the radius. Either, both or neither can be set per event.
 
 One phone, one student: Upstride keeps a permanent random id for each phone in its own cookie and
 puts it in the pass. Argus refuses a pass whose phone already checked in a different student in
@@ -39,7 +40,7 @@ from pydantic import BaseModel, Field
 from liveness import check_liveness, new_challenge
 from face_queue import face_queue
 from liveness_api import MAX_FRAME_BYTES, decode_frames, read_uploads
-from venue_api import Location, check_location
+from venue_api import Location, check_location, check_network, client_ip, network_of
 from window_api import require_open, window_state
 
 PLACEHOLDER_ORIGIN = 'https://upstride.example.com'   # replace in .env once Upstride is live
@@ -166,8 +167,8 @@ def register(app, h, shared):
           eid, ses, 'up:' + device, reg, time.strftime('%Y-%m-%dT%H:%M:%S'))
         return phone_used_for(eid, ses, device) == reg
 
-    def ip(request):
-        return request.client.host if request.client else '-'
+    def ip(request):                       # the student's real address (through Cloudflare Tunnel too)
+        return client_ip(request) or '-'
 
     # ---------- the two steps Upstride's page calls ----------
     class Start(BaseModel):
@@ -193,6 +194,12 @@ def register(app, h, shared):
             raise HTTPException(403, ONE_PER_PHONE)
         if already_present(eid, ses, s['reg']):
             return {'status': 'already', 'name': s['name']}
+        try:
+            check_network(eid, request)
+        except HTTPException as e:
+            log('upstride_off_wifi', f"{eid}/{ses} {s['reg']} from {network_of(client_ip(request)) or 'private/unknown'}",
+                ip(request))
+            raise e
         try:
             dist = check_location(eid, body.location)
         except HTTPException as e:

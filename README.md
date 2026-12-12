@@ -49,7 +49,7 @@ Settings (in `.env` or the environment): `HTTPS=false` turns HTTPS off, `PORT`, 
 ### Student check-in from Upstride
 Students give attendance on the Upstride website, which sends signed passes and photos to Argus
 through a Cloudflare Tunnel. Argus stays admin-only. Set a **venue** per event to accept check-ins only from
-phones at the venue (location check). Setup, code for Upstride and testing:
+phones at the venue: a location check, a venue Wi-Fi check (router's public IP), or both. Setup, code for Upstride and testing:
 [docs/upstride/README.md](docs/upstride/README.md).
 
 ### Production (Gunicorn)

@@ -44,6 +44,23 @@ If the admin sets a **venue** for the event (Attendance page → **Venue locatio
 - **Limit:** the position comes from the student's device. Fake-GPS apps and browser developer tools can report
   any location, and a web page can't detect that. This stops casual check-ins from home, not a determined cheat.
 
+## At the venue (Wi-Fi check)
+
+Second, independent check: the student must be on the **venue Wi-Fi**. Every device on one router reaches the
+internet through the router's public IP, which Argus sees (through Cloudflare Tunnel, from the
+`CF-Connecting-IP` header; students cannot fake it).
+- Admin: connect a phone or laptop to the venue Wi-Fi, open Argus through its **https tunnel address**,
+  Attendance page → **Venue Wi-Fi** → **Add this network**. Up to 5 networks per event (add once from an IPv4
+  and once from an IPv6 device if the router has both). IPv4 matches exactly; IPv6 matches by its /64 network.
+- Check-ins from any other network are refused: "Connect to the venue Wi-Fi…". Refusals are logged as
+  `upstride_off_wifi` with the network they came from.
+- Needs a **router with its own internet connection** (or a dedicated hotspot). On campus-wide Wi-Fi everyone
+  shares the same public IPs, so the check would only prove "on campus".
+- Students on mobile data, a VPN or iCloud Private Relay show another address: they must turn those off.
+- The router's public IP can change (restart, provider): add the network again at the start of each session.
+
+Location and Wi-Fi each apply when set up: location only, Wi-Fi only, or both (then both must pass).
+
 ## Set up
 
 **1. Make the shared secret (once)** on the Argus laptop:
@@ -96,7 +113,7 @@ A `challenge` reply means the pass and setup are right.
 | Result | `GET /api/upstride/result/<job>` every ~2 s | `{"status":"queued","position","wait"}` / `{"status":"checking"}`, then `{"status":"present"\|"already"\|"failed","name","reason"?}` |
 
 Errors come back as `{"detail": "readable message"}`: 401 bad or expired pass, 403 attendance closed, wrong
-website, phone already used for another student, outside the venue or location too imprecise, 404 student not registered for the event, 409 pass already used or more than one session open, 429 too many
+website, phone already used for another student, not on the venue Wi-Fi, outside the venue or location too imprecise, 404 student not registered for the event, 409 pass already used or more than one session open, 429 too many
 tries, 503 secret not set on Argus.
 
 **Pass format:** `v1.<base64url(JSON)>.<base64url(HMAC-SHA256(secret, "v1." + JSON part))>` with JSON

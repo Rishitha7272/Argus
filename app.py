@@ -81,7 +81,7 @@ async def security_headers(request: Request, call_next):
     resp.headers['Content-Security-Policy'] = CSP
     resp.headers['X-Content-Type-Options'] = 'nosniff'
     resp.headers['Referrer-Policy'] = 'same-origin'
-    resp.headers['Permissions-Policy'] = 'camera=(self), microphone=(), geolocation=()'
+    resp.headers['Permissions-Policy'] = 'camera=(self), microphone=(), geolocation=(self)'   # self: venue panel reads location
     if not request.url.path.startswith('/static/'):
         resp.headers['Cache-Control'] = 'no-store'
     return resp

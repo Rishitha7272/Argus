@@ -12,10 +12,21 @@ Rule: allowed if  distance <= radius + min(accuracy, radius)
   - readings vaguer than MAX_ACCURACY are refused (e.g. iPhone with Precise Location off, ~1-3 km).
 No venue set for an event = no location check for it (the dashboard says so).
 
+Venue Wi-Fi (second, independent check): every device on the same router reaches the internet through the
+router's one public IP. The admin, connected to the venue Wi-Fi, taps "Add this network"; Argus saves the public
+IP it sees (IPv4 exactly, IPv6 by its /64 network, since each phone gets its own IPv6 address). A student's
+check-in is then accepted only from one of those networks. Behind Cloudflare Tunnel the real address comes from
+the CF-Connecting-IP header, trusted only when the request arrives from cloudflared on this machine.
+  - Needs a venue router with its own internet connection: on campus-wide Wi-Fi everyone shares the same IPs.
+  - Mobile data, VPNs and iCloud Private Relay show a different address, so those students must turn them off.
+  - The router's public IP can change (restart, provider): add the network again at the start of a session.
+Each check applies when it is set up: location only, Wi-Fi only, or both (then both must pass).
+
 Limits: the location comes from the student's device. Fake-GPS apps and browser developer tools can report
 any position, and a web page cannot detect that. This stops casual check-ins from outside the venue.
 
 Hooked into app.py with:  import venue_api; venue_api.register(app, globals())"""
+import ipaddress
 import math
 import time
 
@@ -24,6 +35,9 @@ from pydantic import BaseModel, Field
 
 MAX_ACCURACY = 100          # metres: refuse readings less precise than this
 RADIUS_MIN, RADIUS_MAX = 10, 500
+MAX_NETWORKS = 5
+WIFI_REFUSED = ('Connect to the venue Wi-Fi to give attendance. Mobile data, VPNs and iCloud Private Relay '
+                'are not accepted: turn them off and try again.')
 DEFAULT_RADIUS = 50
 _h = {}
 
@@ -40,6 +54,49 @@ def distance_m(lat1, lng1, lat2, lng2):
 def venue(eid):
     r = _h['q']('SELECT lat, lng, radius_m, accuracy_m, samples, updated_at FROM venues WHERE event_id=?', eid)
     return dict(r[0]) if r else None
+
+
+def client_ip(request):
+    """The caller's real address. Through Cloudflare Tunnel, cloudflared connects from this machine and passes
+    the visitor's address in CF-Connecting-IP (Cloudflare sets it; visitors cannot); trust it only then."""
+    peer = request.client.host if request.client else ''
+    try:
+        local = ipaddress.ip_address(peer).is_loopback
+    except ValueError:
+        local = False
+    cf = (request.headers.get('cf-connecting-ip') or '').strip()
+    return cf if local and cf else peer
+
+
+def network_of(ip):
+    """Network key for matching: an IPv4 address as is, an IPv6 address by its /64. None if not public."""
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return None
+    if a.version == 6 and a.ipv4_mapped:
+        a = a.ipv4_mapped
+    if not a.is_global:
+        return None
+    if a.version == 4:
+        return str(a)
+    return str(ipaddress.ip_network(f'{a}/64', strict=False))
+
+
+def networks(eid):
+    return [r['network'] for r in _h['q']('SELECT network FROM venue_networks WHERE event_id=? ORDER BY added_at', eid)]
+
+
+def check_network(eid, request):
+    """Raise 403 unless the request comes from one of the event's venue networks.
+    Returns the matched network (None if no venue Wi-Fi is set)."""
+    allowed = networks(eid)
+    if not allowed:
+        return None
+    net = network_of(client_ip(request))
+    if net not in allowed:
+        raise HTTPException(403, WIFI_REFUSED)
+    return net
 
 
 class Location(BaseModel):
@@ -72,16 +129,46 @@ def register(app, h):
            event_id INTEGER PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE,
            lat REAL NOT NULL, lng REAL NOT NULL, radius_m INTEGER NOT NULL,
            accuracy_m REAL NOT NULL, samples INTEGER NOT NULL, updated_at TEXT NOT NULL)''')
-    ip = lambda request: request.client.host if request.client else '-'
+    x('''CREATE TABLE IF NOT EXISTS venue_networks(
+           event_id INTEGER NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+           network TEXT NOT NULL, added_at TEXT NOT NULL, PRIMARY KEY(event_id, network))''')
+    ip = lambda request: client_ip(request) or '-'
 
-    def out(eid):
+    def out(eid, request=None):
         v = venue(eid)
-        return {'set': bool(v), 'max_accuracy': MAX_ACCURACY, 'default_radius': DEFAULT_RADIUS, **(v or {})}
+        mine = network_of(client_ip(request)) if request is not None else None
+        nets = networks(eid)
+        return {'set': bool(v), 'max_accuracy': MAX_ACCURACY, 'default_radius': DEFAULT_RADIUS, **(v or {}),
+                'networks': nets, 'your_network': mine, 'on_venue_wifi': bool(mine and mine in nets)}
 
     @app.get('/api/events/{eid}/venue')
-    def get_venue(eid: int, sid: str = Depends(guard)):
+    def get_venue(eid: int, request: Request, sid: str = Depends(guard)):
         event(eid)
-        return out(eid)
+        return out(eid, request)
+
+    @app.post('/api/events/{eid}/venue/networks')
+    def add_network(eid: int, request: Request, sid: str = Depends(guard)):
+        """Add the network this admin device is on (connect it to the venue Wi-Fi first)."""
+        event(eid)
+        net = network_of(client_ip(request))
+        if not net:
+            raise HTTPException(422, 'Argus cannot see a public internet address for this device. Open Argus '
+                                     'through its Cloudflare (https) address while connected to the venue Wi-Fi.')
+        nets = networks(eid)
+        if net not in nets:
+            if len(nets) >= MAX_NETWORKS:
+                raise HTTPException(409, f'At most {MAX_NETWORKS} networks per event. Clear them and add again.')
+            x('INSERT INTO venue_networks(event_id,network,added_at) VALUES(?,?,?)',
+              eid, net, time.strftime('%Y-%m-%dT%H:%M:%S'))
+            log('venue_wifi_added', f'{eid} {net}', ip(request))
+        return out(eid, request)
+
+    @app.delete('/api/events/{eid}/venue/networks')
+    def clear_networks(eid: int, request: Request, sid: str = Depends(guard)):
+        event(eid)
+        x('DELETE FROM venue_networks WHERE event_id=?', eid)
+        log('venue_wifi_cleared', str(eid), ip(request))
+        return out(eid, request)
 
     class SetVenue(BaseModel):
         lat: float = Field(ge=-90, le=90)
@@ -100,7 +187,7 @@ def register(app, h):
           time.strftime('%Y-%m-%dT%H:%M:%S'))
         log('venue_set', f'{eid} {body.lat:.6f},{body.lng:.6f} r={body.radius}m '
                          f'±{body.accuracy:.0f}m n={body.samples}', ip(request))
-        return out(eid)
+        return out(eid, request)
 
     class SetRadius(BaseModel):
         radius: int = Field(ge=RADIUS_MIN, le=RADIUS_MAX)
@@ -112,11 +199,11 @@ def register(app, h):
             raise HTTPException(409, 'Set the venue first.')
         x('UPDATE venues SET radius_m=? WHERE event_id=?', body.radius, eid)
         log('venue_radius', f'{eid} r={body.radius}m', ip(request))
-        return out(eid)
+        return out(eid, request)
 
     @app.delete('/api/events/{eid}/venue')
     def clear_venue(eid: int, request: Request, sid: str = Depends(guard)):
         event(eid)
         x('DELETE FROM venues WHERE event_id=?', eid)
         log('venue_cleared', str(eid), ip(request))
-        return out(eid)
+        return out(eid, request)

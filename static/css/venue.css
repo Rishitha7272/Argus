@@ -2,8 +2,7 @@
 .venue { margin-bottom: 16px; padding: 14px 16px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--primary-50); }
 .venue-head { display: flex; align-items: center; gap: 10px; color: var(--ink); }
 .venue-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--absent); flex: none; }
-.venue[data-state="on"] { background: var(--present-bg); border-color: transparent; }
-.venue[data-state="on"] .venue-dot { background: var(--present); }
+.venue[data-state="on"] .venue-dot:not(#wifiDot) { background: var(--present); }
 .venue-info { margin: 6px 0 10px; font-size: .88rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .venue-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .venue-radius { margin: 0; display: flex; align-items: center; gap: 6px; font-size: .85rem; font-weight: 600; color: var(--muted); }
@@ -11,3 +10,8 @@
 .venue-map { font-size: .88rem; font-weight: 600; color: var(--primary); }
 .venue .btn-danger { margin-left: auto; }
 .venue .btn:disabled { opacity: .45; cursor: not-allowed; }
+.venue-sep { height: 1px; background: var(--line); margin: 14px 0 12px; }
+.venue-dot[data-on="1"] { background: var(--present); }
+.venue-nets { margin: 0 0 10px; padding-left: 18px; font-size: .88rem; color: var(--ink); font-variant-numeric: tabular-nums; }
+.venue-nets:empty { display: none; }
+.venue-you { font-size: .85rem; color: var(--muted); }
