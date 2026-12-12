@@ -49,30 +49,90 @@
 
   function render() {
     const now = new Date(data.now);
+    const cnt = $("#studentCount");
+    cnt.textContent = data.registered;
+    cnt.dataset.empty = data.registered ? "0" : "1";
     $("#ttClockText").textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-    // timetable: Mon-Sat, plus Sunday only when it has classes
-    const days = data.days.filter((d, i) => i < 6 || data.slots.some((s) => s.weekday === i));
-    const grid = $("#ttGrid");
-    grid.style.setProperty("--cols", days.length);
-    const hm = now.toTimeString().slice(0, 5);
-    grid.innerHTML = days.map((name) => {
-      const i = data.days.indexOf(name);
-      const slots = data.slots.filter((s) => s.weekday === i);
-      const today = name === data.today;
-      return `<div class="tt-day${today ? " today" : ""}">
-        <div class="tt-day-name">${name}</div>
-        ${slots.length ? slots.map((s) => `
-          <button type="button" class="tt-slot${today && s.start <= hm && hm < s.end ? " now" : ""}" data-slot="${s.id}">
-            <span class="t">${s.start} – ${s.end}</span>
-            <span class="n">${esc(s.title)}</span>
-            ${s.room ? `<span class="r">${ICON_PIN}${esc(s.room)}</span>` : ""}
-          </button>`).join("") : '<div class="tt-empty">—</div>'}
-      </div>`;
-    }).join("");
-
+    renderCalendar();
     renderSchedule();
   }
+
+  /* ---------- timetable: week calendar ---------- */
+  let week = 0;                               // 0 = this week, -1 last week, +1 next week
+  const HOUR_PX = 128;
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const mins = (hm) => +hm.slice(0, 2) * 60 + +hm.slice(3, 5);
+  const ampm = (hm) => {
+    const h = +hm.slice(0, 2), m = hm.slice(3, 5);
+    return `${h % 12 || 12}${m === "00" ? "" : ":" + m} ${h < 12 ? "AM" : "PM"}`;
+  };
+  const initials = (name) => (name || "").replace(/^(dr|prof|mr|mrs|ms)\.?\s+/i, "").split(/\s+/).filter(Boolean)
+    .slice(0, 2).map((w) => w[0].toUpperCase()).join("");
+  const ICON_ROOM = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/></svg>';
+
+  function renderCalendar() {
+    const now = new Date(data.now);
+    const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7) + week * 7);
+    const days = data.days.map((name, i) => ({ name, i, date: new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i) }))
+      .filter((d) => d.i < 6 || data.slots.some((s) => s.weekday === d.i));
+    const todayIso = iso(now);
+
+    // hours shown: from the earliest class to the latest (at least 8 AM - 6 PM)
+    let lo = 8 * 60, hi = 18 * 60;
+    data.slots.forEach((s) => { lo = Math.min(lo, mins(s.start)); hi = Math.max(hi, mins(s.end)); });
+    const h0 = Math.floor(lo / 60), h1 = Math.ceil(hi / 60);
+    const hours = Array.from({ length: h1 - h0 }, (_, k) => h0 + k);
+
+    const last = days[days.length - 1].date;
+    const fmt = (d, o) => d.toLocaleDateString(undefined, o);
+    $("#calRange").textContent = monday.getMonth() === last.getMonth()
+      ? `${fmt(monday, { day: "numeric" })} – ${fmt(last, { day: "numeric", month: "short", year: "numeric" })}`
+      : `${fmt(monday, { day: "numeric", month: "short" })} – ${fmt(last, { day: "numeric", month: "short", year: "numeric" })}`;
+    $("#calToday").setAttribute("aria-pressed", String(week === 0));
+
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    let html = '<div class="cal-corner"></div>' + days.map((d) => {
+      const t = iso(d.date) === todayIso;
+      return `<div class="cal-day-head${t ? " today" : ""}"><span><b>${String(d.date.getDate()).padStart(2, "0")}</b>${d.name}</span></div>`;
+    }).join("");
+    html += `<div class="cal-axis">${hours.map((h) => `<div class="cal-hour">${ampm(String(h).padStart(2, "0") + ":00")}</div>`).join("")}</div>`;
+    for (const d of days) {
+      const day = iso(d.date), t = day === todayIso;
+      html += `<div class="cal-col${t ? " today" : ""}" data-h="${hours.length}">`;
+      if (t && nowMin >= h0 * 60 && nowMin <= h1 * 60) html += `<div class="cal-now" data-top="${nowMin - h0 * 60}"></div>`;
+      for (const s of data.slots.filter((x) => x.weekday === d.i)) {
+        const live = t && mins(s.start) <= nowMin && nowMin < mins(s.end);
+        const len = mins(s.end) - mins(s.start);
+        const badge = live ? "Live" : t ? "Today" : "";
+        html += `<button type="button" class="cal-ev${s.ready ? "" : " setup"}${live ? " live" : ""}${len < 50 ? " short" : ""}"
+            data-slot="${s.id}" data-date="${day}" data-top="${mins(s.start) - h0 * 60}" data-len="${len}"
+            aria-label="${esc(s.title)}, ${ampm(s.start)} to ${ampm(s.end)}">
+          <span class="cal-ev-time"><span>${ampm(s.start)} – ${ampm(s.end)}</span>${badge ? `<span class="cal-ev-badge">${badge}</span>` : ""}</span>
+          <span class="cal-ev-body">
+            <span class="cal-ev-title">${esc(s.title)}</span>
+            ${s.trainer ? `<span class="cal-ev-who"><span class="cal-avatar">${esc(initials(s.trainer))}</span><span>${esc(s.trainer)}</span></span>` : ""}
+            ${s.room ? `<span class="cal-ev-room">${ICON_ROOM}<span>${esc(s.room)}</span></span>` : ""}
+          </span>
+        </button>`;
+      }
+      html += "</div>";
+    }
+    const cal = $("#ttGrid");
+    cal.style.setProperty("--cols", days.length);
+    cal.style.setProperty("--hour", HOUR_PX + "px");
+    cal.innerHTML = html;
+    // place classes by time (set from script: the page's security policy blocks inline style attributes)
+    cal.querySelectorAll(".cal-col").forEach((c) => { c.style.height = (+c.dataset.h * HOUR_PX) + "px"; });
+    cal.querySelectorAll("[data-top]").forEach((el) => {
+      el.style.top = (+el.dataset.top / 60 * HOUR_PX + (el.classList.contains("cal-ev") ? 3 : 0)) + "px";
+      if (el.dataset.len) el.style.height = (+el.dataset.len / 60 * HOUR_PX - 6) + "px";
+    });
+  }
+
+  $("#calPrev").addEventListener("click", () => { week -= 1; if (data) renderCalendar(); });
+  $("#calNext").addEventListener("click", () => { week += 1; if (data) renderCalendar(); });
+  $("#calToday").addEventListener("click", () => { week = 0; if (data) renderCalendar(); });
 
   function renderSchedule() {
     const today = data.now.slice(0, 10);
@@ -108,7 +168,13 @@
         </div>
         <div class="event-card-foot">
           <span class="tt-ready"><i class="${u.location ? "on" : ""}">${ICON_PIN}Location</i><i class="${u.wifi ? "on" : ""}">${ICON_WIFI}Wi-Fi</i></span>
-          <button type="button" class="btn btn-outline btn-sm" tabindex="-1">Details</button>
+          <span class="tt-foot-actions">
+            <button type="button" class="btn btn-outline btn-sm tt-export" data-export="${u.slot}|${u.date}"${done ? "" : " disabled"}
+              title="${done ? "Download attendance" : "Available after " + u.closes}">
+              <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m0 0 3-3m-3 3L5 7M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              Export</button>
+            <button type="button" class="btn btn-outline btn-sm" tabindex="-1">Details</button>
+          </span>
         </div>
       </article>`;
     }).join("");    grid.querySelectorAll("[data-w]").forEach((el) => { el.style.width = el.dataset.w + "%"; });
@@ -121,6 +187,15 @@
   }));
 
   const openFrom = (e) => {
+    const x = e.target.closest("[data-export]");
+    if (x) {                                   // download the class report, do not open details
+      const [slot, date] = x.dataset.export.split("|");
+      const a = document.createElement("a");
+      a.href = `/api/training/classes/${slot}/${date}/export`;
+      a.download = "";
+      document.body.appendChild(a); a.click(); a.remove();
+      return;
+    }
     const b = e.target.closest("[data-open]"); if (!b) return;
     const [slot, date] = b.dataset.open.split("|");
     openClass(+slot, date);
@@ -128,10 +203,8 @@
   $("#upGrid").addEventListener("click", openFrom);
   $("#upGrid").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openFrom(e); } });
   $("#ttGrid").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-slot]"); if (!b) return;
-    const id = +b.dataset.slot;
-    const next = data.upcoming.find((u) => u.slot === id && u.state !== "closed") || data.upcoming.find((u) => u.slot === id);
-    if (next) openClass(id, next.date);
+    const b = e.target.closest(".cal-ev"); if (!b) return;
+    openClass(+b.dataset.slot, b.dataset.date);
   });
 
   /* ---------- class details ---------- */
@@ -286,6 +359,27 @@
     if (!confirm(`Remove ${cur.title} (${cur.day} ${cur.start}) from the timetable? Its attendance records are deleted too.`)) return;
     try { await send("DELETE", `/training/slots/${cur.slot}`); closeClass(); load(); toast("Class removed"); } catch (err) { fail(err); }
   });
+
+  /* ---------- trainee list: one CSV / Excel file for every class ---------- */
+  $("#importFile").addEventListener("change", async (e) => {
+    const f = e.target.files[0];
+    e.target.value = "";
+    if (!f) return;
+    if (!/\.(csv|xlsx|xls)$/i.test(f.name)) return toast("Choose a CSV or Excel file.");
+    if (data && data.registered && !confirm(`Replace the ${data.registered} students with this file?`)) return;
+    const label = $("#importBtn");
+    label.disabled = true;
+    try {
+      const fd = new FormData();
+      fd.append("file", f);
+      const r = await api("/training/students/import", { method: "POST", body: fd });
+      toast(`${r.imported} students imported`);
+      await load();
+      if (cur) reloadClass();
+    } catch (err) { fail(err); }
+    finally { label.disabled = false; }
+  });
+  $("#importBtn").addEventListener("click", () => $("#importFile").click());
 
   /* ---------- add class ---------- */
   const addModal = $("#addModal");

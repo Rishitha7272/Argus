@@ -9,7 +9,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/css/attendance.css">
   <link rel="stylesheet" href="/static/css/history.css">
-  <link rel="stylesheet" href="/static/css/training.css">
+  <link rel="stylesheet" href="/static/css/training.css?v=5">
 </head>
 <body data-role="admin">
 
@@ -52,6 +52,13 @@
       <h1>Placement Training</h1>
       <div class="tt-head-right">
         <span class="tt-clock" id="ttClock"><span class="dot"></span><span id="ttClockText">--:--</span></span>
+        <input id="importFile" class="visually-hidden" type="file" tabindex="-1" aria-hidden="true"
+               accept=".csv,.xlsx,.xls,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+        <button type="button" class="btn btn-outline" id="importBtn">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 11V3m0 0L5 6m3-3 3 3M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          Import student details
+          <span class="tt-import-count" id="studentCount">0</span>
+        </button>
         <button type="button" class="btn-gradient-pill" id="addBtn">
           <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
           Add class
@@ -60,8 +67,23 @@
     </div>
 
     <section class="card tt-card" aria-labelledby="ttTitle">
-      <div class="card-head"><h2 id="ttTitle">Timetable</h2></div>
-      <div class="tt-grid" id="ttGrid"></div>
+      <div class="cal-head">
+        <h2 id="ttTitle">Timetable</h2>
+        <span class="cal-range" id="calRange"></span>
+        <div class="cal-nav" role="group" aria-label="Week">
+          <button type="button" class="cal-nav-btn" id="calPrev" aria-label="Previous week"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8H3m0 0 4-4M3 8l4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          <button type="button" class="cal-nav-btn cal-today" id="calToday">Today</button>
+          <button type="button" class="cal-nav-btn" id="calNext" aria-label="Next week"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10m0 0-4-4m4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
+      </div>
+      <div class="cal-scroll">
+        <div class="cal" id="ttGrid"></div>
+      </div>
+      <div class="cal-legend">
+        <span><i class="lg-ready"></i>Ready</span>
+        <span><i class="lg-setup"></i>Needs setup</span>
+        <span><i class="lg-none"></i>No class</span>
+      </div>
     </section>
 
     <section aria-labelledby="upTitle">
@@ -211,7 +233,7 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="/static/js/nav.js"></script>
-  <script src="/static/js/training.js"></script>
+  <script src="/static/js/training.js?v=5"></script>
   <script src="/static/js/profile.js"></script>
   <script src="/static/js/buttons.js" defer></script>
 </body>

@@ -11,15 +11,21 @@ Students checking in from Upstride are matched to the open class (see upstride_a
 
 Tables:  tt_students (trainees)  tt_slots (timetable)  tt_venue / tt_networks (per slot)
          tt_attendance (per slot and date)  tt_device_marks (one phone, one student per class)
-Demo data is added once when the tables are empty, unless TRAINING_DEMO=false in .env.
+The trainee list is the same all semester: the admin imports it once from a CSV or Excel file
+(one shared list for every class). Each class's attendance can be exported as CSV.
 
 Hooked into app.py with:  import training_api; training_api.register(app, globals())"""
-import os
+import csv
+import io
+import re
 import time
+from contextlib import closing
 from datetime import date, datetime, timedelta
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, File, HTTPException, Request, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from venue_api import (DEFAULT_RADIUS, MAX_ACCURACY, MAX_NETWORKS, RADIUS_MAX, RADIUS_MIN, client_ip,
                        location_in, network_in, network_of)
@@ -31,27 +37,8 @@ DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 UPCOMING_DAYS = 7
 _h = {}
 
-DEMO_STUDENTS = [
-    ('99220040101', 'Aarav Sharma', 'CSE'), ('99220040102', 'Diya Reddy', 'CSE'),
-    ('99220040103', 'Karthik Rao', 'IT'), ('99220040104', 'Meera Nair', 'ECE'),
-    ('99220040105', 'Rohan Iyer', 'CSE'), ('99220040106', 'Sneha Patel', 'IT'),
-    ('99220040107', 'Vikram Singh', 'EEE'), ('99220040108', 'Ananya Das', 'CSE'),
-    ('99220040109', 'Harish Kumar', 'MECH'), ('99220040110', 'Lakshmi Menon', 'ECE'),
-    ('99220040111', 'Nikhil Joshi', 'CSE'), ('99220040112', 'Priya Varma', 'IT'),
-]
-DEMO_SLOTS = [   # weekday, start, end, title, trainer, room
-    (0, '09:00', '10:00', 'Aptitude', 'Ravi K', 'Lab 2'), (0, '14:00', '15:00', 'Coding', 'Anitha S', 'Lab 4'),
-    (0, '17:00', '18:00', 'Soft Skills', 'Joseph M', 'Seminar Hall'),
-    (1, '09:00', '10:00', 'Verbal', 'Priya R', 'Lab 2'), (1, '14:00', '15:00', 'Coding', 'Anitha S', 'Lab 4'),
-    (1, '17:00', '18:00', 'Aptitude', 'Ravi K', 'Seminar Hall'),
-    (2, '09:00', '10:00', 'Aptitude', 'Ravi K', 'Lab 2'), (2, '11:00', '12:00', 'Data Structures', 'Anitha S', 'Lab 4'),
-    (2, '17:00', '18:00', 'Group Discussion', 'Joseph M', 'Seminar Hall'),
-    (3, '09:00', '10:00', 'Verbal', 'Priya R', 'Lab 2'), (3, '14:00', '15:00', 'Coding', 'Anitha S', 'Lab 4'),
-    (3, '17:00', '18:00', 'Mock Interview', 'Joseph M', 'Seminar Hall'),
-    (4, '09:00', '10:00', 'Aptitude', 'Ravi K', 'Lab 2'), (4, '14:00', '15:00', 'SQL', 'Anitha S', 'Lab 4'),
-    (4, '17:00', '18:00', 'Soft Skills', 'Joseph M', 'Seminar Hall'),
-    (5, '10:00', '12:00', 'Mock Test', 'Ravi K', 'Lab 2'), (5, '17:00', '18:00', 'Coding', 'Anitha S', 'Lab 4'),
-]
+IMPORT_EXTS = ('.csv', '.xlsx', '.xls')
+MAX_IMPORT = 10_000_000
 
 
 def _now():
@@ -221,9 +208,13 @@ def mark(slot_id, day, reg, status, by):
 def register(app, h):
     _h.update(h)
     q, x, log, guard = h['q'], h['x'], h['log'], h['guard']
-    ENV = h.get('ENV', {})
+    safe = h['safe']
     x('''CREATE TABLE IF NOT EXISTS tt_students(reg TEXT PRIMARY KEY, name TEXT NOT NULL,
            dept TEXT DEFAULT '', added_at TEXT NOT NULL)''')
+    have = {r['name'] for r in q('PRAGMA table_info(tt_students)')}
+    for col in ('year', 'section', 'phone', 'email'):
+        if col not in have:
+            x(f"ALTER TABLE tt_students ADD COLUMN {col} TEXT DEFAULT ''")
     x('''CREATE TABLE IF NOT EXISTS tt_slots(id INTEGER PRIMARY KEY, weekday INTEGER NOT NULL,
            start TEXT NOT NULL, end TEXT NOT NULL, title TEXT NOT NULL, trainer TEXT DEFAULT '',
            room TEXT DEFAULT '')''')
@@ -238,14 +229,6 @@ def register(app, h):
     x('''CREATE TABLE IF NOT EXISTS tt_device_marks(slot_id INTEGER NOT NULL REFERENCES tt_slots(id) ON DELETE CASCADE,
            date TEXT NOT NULL, device TEXT NOT NULL, reg TEXT NOT NULL, ts TEXT NOT NULL,
            PRIMARY KEY(slot_id, date, device))''')
-
-    demo = (os.environ.get('TRAINING_DEMO') or ENV.get('TRAINING_DEMO') or 'true').lower() != 'false'
-    if demo and not q('SELECT 1 FROM tt_slots LIMIT 1') and not q('SELECT 1 FROM tt_students LIMIT 1'):
-        ts = time.strftime('%Y-%m-%dT%H:%M:%S')
-        for reg, name, dept in DEMO_STUDENTS:
-            x('INSERT INTO tt_students(reg,name,dept,added_at) VALUES(?,?,?,?)', reg, name, dept, ts)
-        for row in DEMO_SLOTS:
-            x('INSERT INTO tt_slots(weekday,start,end,title,trainer,room) VALUES(?,?,?,?,?,?)', *row)
 
     ip = lambda request: client_ip(request) or '-'
 
@@ -263,7 +246,7 @@ def register(app, h):
                 'open_before': int(OPEN_BEFORE.total_seconds() // 60),
                 'close_after': int(CLOSE_AFTER.total_seconds() // 60),
                 'registered': registered_count(),
-                'slots': [{**s, 'day': DAYS[s['weekday']]} for s in slots],
+                'slots': [{**s, 'day': DAYS[s['weekday']], 'ready': all(setup_of(s['id']))} for s in slots],
                 'upcoming': upcoming}
 
     # ---------- timetable ----------
@@ -391,3 +374,59 @@ def register(app, h):
         x('DELETE FROM tt_networks WHERE slot_id=?', slot_id)
         log('tt_wifi_cleared', str(slot_id), ip(request))
         return details(slot_id, parse_day(day), request)
+
+    # ---------- trainee list: one file for every class ----------
+    @app.post('/api/training/students/import')
+    async def import_students(request: Request, file: UploadFile = File(...), sid: str = Depends(guard)):
+        name = (file.filename or '').lower()
+        if not name.endswith(IMPORT_EXTS):
+            raise HTTPException(415, 'Upload a CSV or Excel file (.csv, .xlsx, .xls).')
+        data = await file.read(MAX_IMPORT + 1)
+        if len(data) > MAX_IMPORT:
+            raise HTTPException(413, 'File too large (limit 10 MB).')
+        from roster_parser import parse_registration_file
+        try:
+            records, _ = await run_in_threadpool(parse_registration_file, name, data)
+        except ValueError as err:
+            raise HTTPException(422, str(err))
+        if not records:
+            raise HTTPException(422, 'No students found. The file needs a register number column and a name column.')
+        seen, rows = set(), []
+        for r in records:
+            if r['reg'] not in seen:
+                seen.add(r['reg'])
+                rows.append(r)
+        ts = time.strftime('%Y-%m-%dT%H:%M:%S')
+        with closing(_h['db']()) as c, c:   # replace the whole list in one step
+            c.execute('DELETE FROM tt_students')
+            c.executemany('INSERT INTO tt_students(reg,name,dept,year,section,phone,email,added_at) '
+                          'VALUES(?,?,?,?,?,?,?,?)',
+                          [(r['reg'], r['name'], r['dept'], r['year'], r['section'], r['phone'], r['email'], ts)
+                           for r in rows])
+        log('tt_students_imported', f'{len(rows)} from {name[:60]}', ip(request))
+        return {'imported': len(rows), 'total': registered_count()}
+
+    # ---------- attendance report for one class ----------
+    @app.get('/api/training/classes/{slot_id}/{day}/export')
+    def export_class(slot_id: int, day: str, request: Request, sid: str = Depends(guard)):
+        d = parse_day(day)
+        s = occurrence(slot_id, d)
+        st = state_of(s, d)
+        marks = {r['reg']: r for r in q('SELECT reg, status, time, marked_by FROM tt_attendance WHERE slot_id=? AND date=?',
+                                         slot_id, d.isoformat())}
+        a, b = window_of(s, d)
+        out = io.StringIO()
+        w = csv.writer(out)
+        w.writerow(['Name', 'Register number', 'Year', 'Department', 'Section', 'Phone number', 'E mail id',
+                    'Class', 'Date', 'Class time', 'Window', 'Status', 'Time', 'Marked by'])
+        for r in q('SELECT reg, name, year, dept, section, phone, email FROM tt_students ORDER BY reg'):
+            m = marks.get(r['reg'])
+            status = m['status'] if m else ('absent' if st == 'closed' else 'pending')
+            w.writerow([safe(v) for v in (r['name'], r['reg'], r['year'], r['dept'], r['section'], r['phone'],
+                                          r['email'], s['title'], d.isoformat(), f"{s['start']}-{s['end']}",
+                                          f'{a:%H:%M}-{b:%H:%M}', status.capitalize(),
+                                          m['time'][:5] if m else '', m['marked_by'] if m else '')])
+        log('tt_export', f'{slot_id}/{d}', ip(request))
+        fname = re.sub(r'[^a-z0-9]+', '-', s['title'].lower()).strip('-') or 'class'
+        return Response(out.getvalue(), media_type='text/csv',
+                        headers={'Content-Disposition': f'attachment; filename="{fname}-{d.isoformat()}-attendance.csv"'})
