@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/css/attendance.css">
+  <link rel="stylesheet" href="/static/css/history.css">
   <link rel="stylesheet" href="/static/css/training.css">
 </head>
 <body data-role="admin">
@@ -47,55 +48,83 @@
 
   <main class="page">
 
-    <div class="page-head">
+    <div class="history-sticky-head">
       <h1>Placement Training</h1>
       <div class="tt-head-right">
-        <span class="tt-clock" id="ttClock">--:--</span>
-        <button class="btn btn-primary btn-sm" id="addBtn">+ Add class</button>
+        <span class="tt-clock" id="ttClock"><span class="dot"></span><span id="ttClockText">--:--</span></span>
+        <button type="button" class="btn-gradient-pill" id="addBtn">
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          Add class
+        </button>
       </div>
     </div>
 
-    <div class="tt-layout">
-      <section class="card" aria-labelledby="ttTitle">
-        <div class="card-head"><h2 id="ttTitle">Timetable</h2></div>
-        <div class="tt-grid" id="ttGrid"></div>
-      </section>
+    <section class="card tt-card" aria-labelledby="ttTitle">
+      <div class="card-head"><h2 id="ttTitle">Timetable</h2></div>
+      <div class="tt-grid" id="ttGrid"></div>
+    </section>
 
-      <section class="card" aria-labelledby="upTitle">
-        <div class="card-head"><h2 id="upTitle">Attendance schedule</h2></div>
-        <ol class="up-list" id="upList"></ol>
-      </section>
-    </div>
+    <section aria-labelledby="upTitle">
+      <div class="tt-section-head">
+        <h2 id="upTitle">Attendance schedule</h2>
+        <div class="tabs" role="tablist" aria-label="Range">
+          <button type="button" class="tab active" data-range="today" role="tab" aria-selected="true">Today</button>
+          <button type="button" class="tab" data-range="week" role="tab" aria-selected="false">This week</button>
+        </div>
+      </div>
+      <div class="history-grid" id="upGrid"></div>
+    </section>
 
   </main>
 
   <!-- Class details -->
-  <div class="tt-backdrop" id="dBackdrop" hidden>
-    <aside class="tt-drawer" role="dialog" aria-modal="true" aria-labelledby="dTitle">
-      <div class="tt-drawer-head">
-        <div>
-          <div class="tt-title-row">
+  <div class="drawer-backdrop" id="dBackdrop" hidden>
+    <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="dTitle">
+      <div class="drawer-head">
+        <div class="drawer-head-main">
+          <div class="detail-title-row">
             <h2 id="dTitle">Class</h2>
-            <span class="state" id="dState"></span>
+            <span class="ev-status-pill" id="dState"><span class="dot"></span><span></span></span>
           </div>
-          <div class="tt-meta" id="dMeta"></div>
+          <p class="drawer-meta">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+            <span id="dMeta">—</span>
+          </p>
         </div>
-        <button type="button" class="icon-btn" id="dClose" aria-label="Close">✕</button>
+        <div class="drawer-head-actions">
+          <button type="button" class="icon-btn" id="dClose" aria-label="Close">✕</button>
+        </div>
       </div>
 
-      <div class="tt-drawer-body">
-        <dl class="tt-stats">
-          <div><dt>Registered</dt><dd id="sReg">0</dd></div>
-          <div class="ok"><dt>Present</dt><dd id="sPresent">0</dd></div>
-          <div class="bad"><dt>Absent</dt><dd id="sAbsent">0</dd></div>
-          <div><dt>Window</dt><dd id="sWindow">--</dd></div>
+      <div class="drawer-body">
+        <dl class="stats drawer-stats" aria-label="Counts">
+          <div class="stat stat--total">
+            <div class="stat-head"><dt>Registered</dt><span class="stat-icon" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span></div>
+            <div class="stat-val"><dd id="sReg">0</dd><span class="stat-pct" id="pReg"></span></div>
+            <div class="stat-bar" aria-hidden="true"><span id="bReg"></span></div>
+          </div>
+          <div class="stat stat--present">
+            <div class="stat-head"><dt>Present</dt><span class="stat-icon" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg></span></div>
+            <div class="stat-val"><dd id="sPresent">0</dd><span class="stat-pct" id="pPresent"></span></div>
+            <div class="stat-bar" aria-hidden="true"><span id="bPresent"></span></div>
+          </div>
+          <div class="stat stat--absent">
+            <div class="stat-head"><dt>Absent</dt><span class="stat-icon" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/></svg></span></div>
+            <div class="stat-val"><dd id="sAbsent">0</dd><span class="stat-pct" id="pAbsent"></span></div>
+            <div class="stat-bar" aria-hidden="true"><span id="bAbsent"></span></div>
+          </div>
+          <div class="stat stat--unsure">
+            <div class="stat-head"><dt>Window</dt><span class="stat-icon" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span></div>
+            <div class="stat-val"><dd id="sWindow">0</dd><span class="stat-pct" id="pWindow"></span></div>
+            <div class="stat-bar" aria-hidden="true"><span id="bWindow"></span></div>
+          </div>
         </dl>
 
         <div class="tt-setup">
           <div class="setup-tile" id="locTile">
             <div class="setup-top">
               <span class="setup-icon" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/></svg>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/></svg>
               </span>
               <strong>Location</strong>
               <span class="setup-state" id="locState">Not set</span>
@@ -103,7 +132,7 @@
             <div class="setup-val" id="locVal"></div>
             <div class="setup-row">
               <button type="button" class="btn btn-primary btn-sm" id="locSet">Set here</button>
-              <select id="locRadius" aria-label="Radius"></select>
+              <select id="locRadius" class="drawer-select" aria-label="Radius"></select>
               <a class="setup-link" id="locMap" target="_blank" rel="noopener noreferrer" hidden>Map</a>
               <button type="button" class="btn btn-ghost btn-sm" id="locClear">Clear</button>
             </div>
@@ -112,7 +141,7 @@
           <div class="setup-tile" id="wifiTile">
             <div class="setup-top">
               <span class="setup-icon" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M8.5 16a5 5 0 0 1 7 0"/><path d="M2 9a15 15 0 0 1 20 0"/><circle cx="12" cy="19.5" r="1"/></svg>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M8.5 16a5 5 0 0 1 7 0"/><path d="M2 9a15 15 0 0 1 20 0"/><circle cx="12" cy="19.5" r="1"/></svg>
               </span>
               <strong>Wi-Fi</strong>
               <span class="setup-state" id="wifiState">Not set</span>
@@ -125,14 +154,17 @@
           </div>
         </div>
 
-        <div class="tt-students-head">
+        <div class="drawer-table-controls">
           <div class="chips" role="group" aria-label="Filter">
             <button class="chip active" data-f="all">All <span id="cAll">0</span></button>
             <button class="chip" data-f="present"><i class="dot present"></i>Present <span id="cPresent">0</span></button>
             <button class="chip" data-f="absent"><i class="dot absent"></i>Absent <span id="cAbsent">0</span></button>
             <button class="chip" data-f="pending"><i class="dot pending"></i>Pending <span id="cPending">0</span></button>
           </div>
-          <input type="search" id="dSearch" placeholder="Search" aria-label="Search students">
+          <div class="search-wrap drawer-search-wrap">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input type="search" id="dSearch" placeholder="Search" aria-label="Search students">
+          </div>
         </div>
 
         <div class="table-scroll">
@@ -143,7 +175,7 @@
         </div>
 
         <div class="tt-danger">
-          <button type="button" class="btn btn-danger btn-sm" id="dRemove">Remove class from timetable</button>
+          <button type="button" class="btn btn-danger btn-sm" id="dRemove">Remove class</button>
         </div>
       </div>
     </aside>
@@ -181,5 +213,6 @@
   <script src="/static/js/nav.js"></script>
   <script src="/static/js/training.js"></script>
   <script src="/static/js/profile.js"></script>
+  <script src="/static/js/buttons.js" defer></script>
 </body>
 </html>

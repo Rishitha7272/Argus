@@ -12,7 +12,7 @@
   const ICON_PIN = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z"/></svg>';
   const ICON_WIFI = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1"/></svg>';
 
-  let data = null, cur = null, filter = "all", sampling = false;
+  let data = null, cur = null, filter = "all", sampling = false, range = "today";
 
   /* ---------- helpers ---------- */
   function toast(msg) {
@@ -31,7 +31,8 @@
     method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined,
   });
   const fail = (err) => { if (err.message !== "Signed out") toast(err.message); };
-  const statePill = (s) => `<span class="state" data-s="${esc(s)}">${STATE[s] || s}</span>`;
+  const statePill = (s) => `<span class="ev-status-pill" data-state="${esc(s)}"><span class="dot"></span>${STATE[s] || s}</span>`;
+  const pct = (n, d) => (d ? Math.round((n / d) * 100) : 0);
 
   function dayLabel(iso) {
     const d = new Date(iso + "T00:00:00"), t = new Date(); t.setHours(0, 0, 0, 0);
@@ -48,7 +49,7 @@
 
   function render() {
     const now = new Date(data.now);
-    $("#ttClock").textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    $("#ttClockText").textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
     // timetable: Mon-Sat, plus Sunday only when it has classes
     const days = data.days.filter((d, i) => i < 6 || data.slots.some((s) => s.weekday === i));
@@ -63,39 +64,69 @@
         <div class="tt-day-name">${name}</div>
         ${slots.length ? slots.map((s) => `
           <button type="button" class="tt-slot${today && s.start <= hm && hm < s.end ? " now" : ""}" data-slot="${s.id}">
-            <span class="t">${s.start}–${s.end}</span>
+            <span class="t">${s.start} – ${s.end}</span>
             <span class="n">${esc(s.title)}</span>
-            ${s.room ? `<span class="r">${esc(s.room)}</span>` : ""}
+            ${s.room ? `<span class="r">${ICON_PIN}${esc(s.room)}</span>` : ""}
           </button>`).join("") : '<div class="tt-empty">—</div>'}
       </div>`;
     }).join("");
 
-    // schedule list, grouped by day
-    const list = $("#upList");
-    if (!data.upcoming.length) { list.innerHTML = '<li class="up-empty">No classes</li>'; return; }
-    let last = "", html = "";
-    for (const u of data.upcoming) {
-      if (u.date !== last) { html += `<li class="up-day">${dayLabel(u.date)}</li>`; last = u.date; }
-      const count = u.state === "open" || u.state === "closed" ? `<span class="up-count">${u.present}/${u.registered}</span>` : "";
-      html += `<li class="up-item is-${u.state}">
-        <div class="up-time">${u.opens}<small>– ${u.closes}</small></div>
-        <div class="up-main">
-          <span class="up-name">${esc(u.title)}</span>
-          <span class="up-tags">${statePill(u.state)}
-            <span class="up-ready"><i class="${u.location ? "on" : ""}" title="Location">${ICON_PIN}</i><i class="${u.wifi ? "on" : ""}" title="Wi-Fi">${ICON_WIFI}</i></span>
-            ${count}</span>
-        </div>
-        <button type="button" class="btn btn-outline btn-sm" data-open="${u.slot}|${u.date}">Details</button>
-      </li>`;
-    }
-    list.innerHTML = html;
+    renderSchedule();
   }
 
-  $("#upList").addEventListener("click", (e) => {
+  function renderSchedule() {
+    const today = data.now.slice(0, 10);
+    const items = data.upcoming.filter((u) => range === "week" || u.date === today);
+    const grid = $("#upGrid");
+    if (!items.length) {
+      grid.innerHTML = '<div class="history-empty-state tt-empty-state"><strong>No classes</strong></div>';
+      return;
+    }
+    grid.innerHTML = items.map((u) => {
+      const done = u.state === "closed", live = u.state === "open";
+      const absent = done ? u.registered - u.present : 0;
+      const pending = done ? 0 : u.registered - u.present;
+      return `<article class="event-card is-${u.state}" data-open="${u.slot}|${u.date}" tabindex="0" role="button" aria-label="${esc(u.title)} details">
+        <div class="event-card-top">
+          <div>
+            <div class="event-card-title">${esc(u.title)}</div>
+            <div class="event-card-meta">${dayLabel(u.date)} · ${u.start}–${u.end}${u.room ? " · " + esc(u.room) : ""}</div>
+          </div>
+          <div class="event-badges">${statePill(u.state)}</div>
+        </div>
+        <div class="tt-window">${u.opens}<small>– ${u.closes}</small></div>
+        <div class="event-metrics">
+          <div class="event-metric"><span>Registered</span><strong>${u.registered}</strong></div>
+          <div class="event-metric event-metric--attended"><span>Present</span><strong>${u.present}</strong></div>
+          <div class="event-metric event-metric--pending"><span>Pending</span><strong>${done ? "—" : pending}</strong></div>
+          <div class="event-metric event-metric--absent"><span>Absent</span><strong>${done ? absent : "—"}</strong></div>
+        </div>
+        <div class="stacked-bar" aria-hidden="true">
+          <span class="seg-attended" data-w="${pct(u.present, u.registered)}"></span>
+          <span class="seg-pending" data-w="${live ? pct(pending, u.registered) : 0}"></span>
+          <span class="seg-absent" data-w="${pct(absent, u.registered)}"></span>
+        </div>
+        <div class="event-card-foot">
+          <span class="tt-ready"><i class="${u.location ? "on" : ""}">${ICON_PIN}Location</i><i class="${u.wifi ? "on" : ""}">${ICON_WIFI}Wi-Fi</i></span>
+          <button type="button" class="btn btn-outline btn-sm" tabindex="-1">Details</button>
+        </div>
+      </article>`;
+    }).join("");    grid.querySelectorAll("[data-w]").forEach((el) => { el.style.width = el.dataset.w + "%"; });
+  }
+
+  $$(".tabs .tab").forEach((t) => t.addEventListener("click", () => {
+    range = t.dataset.range;
+    $$(".tabs .tab").forEach((x) => { x.classList.toggle("active", x === t); x.setAttribute("aria-selected", String(x === t)); });
+    if (data) renderSchedule();
+  }));
+
+  const openFrom = (e) => {
     const b = e.target.closest("[data-open]"); if (!b) return;
     const [slot, date] = b.dataset.open.split("|");
     openClass(+slot, date);
-  });
+  };
+  $("#upGrid").addEventListener("click", openFrom);
+  $("#upGrid").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openFrom(e); } });
   $("#ttGrid").addEventListener("click", (e) => {
     const b = e.target.closest("[data-slot]"); if (!b) return;
     const id = +b.dataset.slot;
@@ -122,15 +153,23 @@
   function renderClass() {
     const c = cur;
     $("#dTitle").textContent = c.title;
-    $("#dState").outerHTML = `<span class="state" id="dState" data-s="${c.state}">${STATE[c.state]}</span>`;
-    $("#dMeta").innerHTML = [dayLabel(c.date), `${c.start}–${c.end}`, c.room, c.trainer].filter(Boolean)
-      .map((t) => `<span>${esc(t)}</span>`).join("");
+    $("#dState").dataset.state = c.state;
+    $("#dState").lastElementChild.textContent = STATE[c.state];
+    $("#dMeta").textContent = [dayLabel(c.date), `${c.start}–${c.end}`, c.room, c.trainer].filter(Boolean).join(" · ");
     const present = c.students.filter((s) => s.status === "present").length;
     const pending = c.students.filter((s) => s.status === "pending").length;
     $("#sReg").textContent = c.registered;
     $("#sPresent").textContent = present;
     $("#sAbsent").textContent = c.state === "closed" ? c.absent : "—";
     $("#sWindow").textContent = `${c.opens}–${c.closes}`;
+    $("#pReg").textContent = "100% roster";
+    $("#pPresent").textContent = pct(present, c.registered) + "%";
+    $("#pAbsent").textContent = c.state === "closed" ? pct(c.absent, c.registered) + "%" : "";
+    $("#pWindow").textContent = STATE[c.state];
+    $("#bReg").style.width = "100%";
+    $("#bPresent").style.width = pct(present, c.registered) + "%";
+    $("#bAbsent").style.width = pct(c.absent, c.registered) + "%";
+    $("#bWindow").style.width = c.state === "closed" ? "100%" : c.state === "open" ? "50%" : "0%";
     $("#cAll").textContent = c.students.length;
     $("#cPresent").textContent = present;
     $("#cAbsent").textContent = c.absent;
