@@ -44,6 +44,9 @@ The certificate is self-signed, so each phone shows a "not private" warning the 
 tap **Advanced → Proceed** (Chrome) or **Show Details → visit this website** (Safari).
 Run `python make_cert.py` again if the laptop's Wi-Fi address changes.
 Settings (in `.env` or the environment): `HTTPS=false` turns HTTPS off, `PORT`, `HOST`.
+`FACE_WORKERS` (default 4) is how many face checks run at the same time; the rest wait in line. Each one
+loads its own copy of the face model (about 0.5 GB RAM). On an M4 MacBook Air, 4 handled a crowd about
+1.4–1.7× faster than 1 (200 students: about 3.5 min instead of 5–6); 2 was no faster and more than 4 was slower.
 
 ### Student check-in from Upstride
 Students give attendance on the Upstride website, which sends signed passes and photos to Argus

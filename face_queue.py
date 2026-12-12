@@ -1,7 +1,8 @@
-"""One-at-a-time queue for face checks, so a crowd (e.g. 200 students at once) waits in line
-instead of overloading the laptop.
+"""Queue for face checks, so a crowd (e.g. 200 students at once) waits in line instead of
+overloading the laptop.
 
-- Checks run strictly one after another in a single worker (the face engine is used by one check at a time).
+- config.FACE_WORKERS checks run at the same time (4 by default); the rest wait in order. Each running
+  check borrows its own copy of the face model (face_engine), so they don't get in each other's way.
 - Waiting checks keep only their compressed photos; photos are decoded when it is their turn.
 - The line has a maximum length; past it, new checks are told to try again shortly (no crash).
 - Each check gets a job id. Callers either await it (admin panel, local) or poll its status
@@ -15,18 +16,21 @@ from collections import deque
 from fastapi import HTTPException
 from starlette.concurrency import run_in_threadpool
 
+import config
+
 MAX_WAITING = 400        # checks allowed in line at once
 KEEP_RESULTS = 15 * 60   # seconds a finished result can still be collected
 
 
 class FaceQueue:
-    def __init__(self, max_waiting=MAX_WAITING):
+    def __init__(self, max_waiting=MAX_WAITING, workers=None):
         self.max_waiting = max_waiting
+        self.workers = workers or config.FACE_WORKERS
         self.line = deque()          # job ids waiting, in order
         self.jobs = {}               # job id -> {'fn', 'state', 'result', 'error', 'done', 't0', 'future'}
-        self.avg = 1.5               # seconds per check, updated as checks run
-        self.running = None          # job id being checked now
-        self.worker = None
+        self.avg = 1.5               # seconds one check takes (while others run too), updated as checks run
+        self.running = set()         # job ids being checked now
+        self.tasks = []
         self.wake = None
 
     # ---------- adding work ----------
@@ -36,9 +40,11 @@ class FaceQueue:
         if len(self.line) >= self.max_waiting:
             raise HTTPException(503, 'Argus is very busy right now. Wait a minute and try again.')
         loop = asyncio.get_running_loop()
-        if self.worker is None or self.worker.done():
+        self.tasks = [t for t in self.tasks if not t.done()]
+        if not self.tasks:
             self.wake = asyncio.Event()
-            self.worker = loop.create_task(self._work())
+        while len(self.tasks) < self.workers:
+            self.tasks.append(loop.create_task(self._work()))
         job = secrets.token_urlsafe(16)
         self.jobs[job] = {'fn': fn, 'state': 'queued', 'result': None, 'error': None,
                           'done': None, 't0': time.time(), 'future': loop.create_future()}
@@ -55,7 +61,7 @@ class FaceQueue:
     # ---------- reading results ----------
     def position(self, job):
         """1 = next in line, 0 = being checked now."""
-        if job == self.running:
+        if job in self.running:
             return 0
         try:
             return self.line.index(job) + 1
@@ -68,7 +74,9 @@ class FaceQueue:
             raise HTTPException(404, 'This check is unknown or too old. Start again.')
         if j['state'] in ('queued', 'checking'):
             pos = self.position(job)
-            return {'status': j['state'], 'position': pos, 'wait': round(pos * self.avg + self.avg)}
+            # `workers` checks finish every `avg` seconds, so place N starts after about N / workers rounds.
+            return {'status': j['state'], 'position': pos,
+                    'wait': round((-(-pos // self.workers) + 1) * self.avg)}
         return self.collect(job)
 
     def collect(self, job):
@@ -78,9 +86,10 @@ class FaceQueue:
         return j['result']
 
     def stats(self):
-        return {'waiting': len(self.line), 'checking': self.running is not None, 'seconds_per_check': round(self.avg, 2)}
+        return {'waiting': len(self.line), 'checking': len(self.running), 'at_once': self.workers,
+                'seconds_per_check': round(self.avg, 2)}
 
-    # ---------- the single worker ----------
+    # ---------- the workers (FACE_WORKERS of them, all taking from the same line) ----------
     async def _work(self):
         while True:
             if not self.line:
@@ -91,7 +100,8 @@ class FaceQueue:
             j = self.jobs.get(job)
             if not j:
                 continue
-            self.running, j['state'] = job, 'checking'
+            self.running.add(job)
+            j['state'] = 'checking'
             t = time.time()
             try:
                 j['result'] = await run_in_threadpool(j['fn'])
@@ -103,7 +113,7 @@ class FaceQueue:
             finally:
                 self.avg = 0.8 * self.avg + 0.2 * (time.time() - t)
                 j['state'], j['done'], j['fn'] = 'done', time.time(), None
-                self.running = None
+                self.running.discard(job)
                 if not j['future'].done():
                     j['future'].set_result(True)
 

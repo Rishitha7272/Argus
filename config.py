@@ -44,6 +44,9 @@ for _d in (DATA, PHOTOS, TEST_PHOTOS, RAW_UPLOADS, ATTENDANCE_DIR, MODEL_ROOT):
 MODEL_NAME = 'buffalo_l'
 DET_SIZE = (640, 640)      # use (320, 320) if the live view is slow
 MIN_DET_SCORE = 0.60       # ignore weak face detections
+# Face checks run at the same time (each gets its own copy of the model, ~0.5 GB RAM each).
+# 4 was fastest on an M4 MacBook Air (10 cores): ~1.6x the checks per second of 1. More was slower.
+FACE_WORKERS = max(1, int(os.environ.get('FACE_WORKERS', '4')))
 CAMERA_INDEX = 0           # change to 1 if the wrong camera opens
 
 # Starting values only. Choose the real ones with evaluate.py.

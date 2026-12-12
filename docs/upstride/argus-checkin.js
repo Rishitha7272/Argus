@@ -97,7 +97,7 @@
     }
 
     // 3. Argus checks the photos (same face as registered, really live) and marks attendance.
-    //    Checks run one at a time, so in a crowd the student waits in line: Argus answers at once with a
+    //    A few checks run at once (FACE_WORKERS, 4 by default), so in a crowd the student waits in line: Argus answers at once with a
     //    place in line, and this asks again every 2 seconds until the result is ready.
     say("Checking…");
     // Re-sending the same photos is safe: Argus gives back the same place in line.

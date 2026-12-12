@@ -9,7 +9,7 @@ import numpy as np
 
 import config
 from face_engine import get_faces
-from verify import THRESHOLD, _LOCK, stored_embedding
+from verify import THRESHOLD, stored_embedding
 
 ACTIONS = ['blink', 'left', 'right']
 STEPS = ('front', 'left', 'right', 'blink1', 'blink2')
@@ -35,8 +35,7 @@ def new_challenge(reg, key=''):
 
 
 def one_face(img):
-    with _LOCK:
-        faces = get_faces(img)
+    faces = get_faces(img)                    # safe from several threads: face_engine lends whole copies
     if len(faces) != 1:
         return None, 'no face' if not faces else 'more than one face'
     return faces[0], ''

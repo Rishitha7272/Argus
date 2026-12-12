@@ -58,7 +58,7 @@ DET_SIZES = [(640, 640), (1280, 1280), (320, 320)]
 def detect(img):
     for size in DET_SIZES:
         get_app().prepare(ctx_id=-1, det_size=size)
-        faces = get_faces(img)
+        faces = get_faces(img, app=get_app())
         if faces:
             return faces
     return []
