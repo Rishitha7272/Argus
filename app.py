@@ -444,6 +444,11 @@ def check_photo_quality(img):
     if min(h, w) < 120:
         return f'image too small ({w}x{h}, min 120px)'
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    # Sharpness is measured at a normal size: big camera photos spread each edge over many pixels and
+    # score low at full size even when sharp. Only this check uses the small copy; the photo is kept as is.
+    scale = 1000 / max(h, w)
+    if scale < 1:
+        gray = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     blur = float(cv2.Laplacian(gray, cv2.CV_64F).var())
     if blur < 35.0:
         return f'image too blurry (score {blur:.1f})'
