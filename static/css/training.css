@@ -188,6 +188,12 @@
 .dot.pending { background: var(--secondary); }
 .pill.pending { background: var(--primary-50); color: var(--muted); border: 1px solid var(--line); }
 .tt-table { min-width: 520px; }
+.tt-person { display: inline-flex; align-items: center; gap: 10px; }
+.tt-face {
+  width: 32px; height: 32px; border-radius: 50%; object-fit: cover; flex-shrink: 0;
+  border: 1px solid var(--line); background: var(--primary-50);
+}
+.tt-face-none { display: inline-grid; place-items: center; font-size: .7rem; font-weight: 800; color: var(--muted); }
 .tt-table .flip { padding: 4px 12px; font-size: .78rem; }
 .tt-danger { display: flex; justify-content: flex-end; }
 

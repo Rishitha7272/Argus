@@ -452,9 +452,11 @@ def check_photo_quality(img):
         return f'poor lighting (brightness {mean_b:.0f})'
     return None
 
-def enroll_uploaded_photos(eid, photo_items):
-    """Validate quality, detect single face, check duplicates, save photos, and update embeddings.npz."""
-    known = {r['reg'] for r in q('SELECT reg FROM roster WHERE event_id=?', eid)}
+def enroll_uploaded_photos(eid, photo_items, known=None):
+    """Validate quality, detect single face, check duplicates, save photos, and update embeddings.npz.
+    `known`: register numbers allowed (default: the event's roster; the training page passes its trainees)."""
+    if known is None:
+        known = {r['reg'] for r in q('SELECT reg FROM roster WHERE event_id=?', eid)}
     config.PHOTOS.mkdir(parents=True, exist_ok=True)
 
     # Load existing embeddings so we can update/append and check duplicates

@@ -11,11 +11,11 @@ Students checking in from Upstride are matched to the open class (see upstride_a
 
 Tables:  tt_students (trainees)  tt_slots (timetable)  tt_venue / tt_networks (per slot)
          tt_attendance (per slot and date)  tt_device_marks (one phone, one student per class)
-The trainee list is the same all semester: the admin imports it once from a CSV or Excel file
-(one shared list for every class). Each class's attendance can be exported as CSV.
+The trainee list is the same all semester: the admin imports it once from a CSV or Excel file with
+Name, Register number and Photo (one shared list for every class). Photos are enrolled for the face check.
+Each closed class can be exported as an Excel sheet: Name, Register number, Status (Present / Absent).
 
 Hooked into app.py with:  import training_api; training_api.register(app, globals())"""
-import csv
 import io
 import re
 import time
@@ -23,7 +23,7 @@ from contextlib import closing
 from datetime import date, datetime, timedelta
 
 from fastapi import Depends, File, HTTPException, Request, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -38,7 +38,7 @@ UPCOMING_DAYS = 7
 _h = {}
 
 IMPORT_EXTS = ('.csv', '.xlsx', '.xls')
-MAX_IMPORT = 10_000_000
+MAX_IMPORT = 25_000_000            # Excel sheets with photos are large
 
 
 def _now():
@@ -94,6 +94,16 @@ def occurrence(slot_id, day):
 def present_count(slot_id, day):
     return _h['q']("SELECT COUNT(*) n FROM tt_attendance WHERE slot_id=? AND date=? AND status='present'",
                    slot_id, day.isoformat())[0]['n']
+
+
+def photo_path(reg):
+    """The enrolled photo of a student (same folder the face check uses), or None."""
+    import config
+    for ext in ('.jpg', '.jpeg', '.png', '.webp'):
+        p = config.PHOTOS / f'{reg}{ext}'
+        if p.exists():
+            return p
+    return None
 
 
 def registered_count():
@@ -209,12 +219,18 @@ def register(app, h):
     _h.update(h)
     q, x, log, guard = h['q'], h['x'], h['log'], h['guard']
     safe = h['safe']
-    x('''CREATE TABLE IF NOT EXISTS tt_students(reg TEXT PRIMARY KEY, name TEXT NOT NULL,
-           dept TEXT DEFAULT '', added_at TEXT NOT NULL)''')
+    # Trainees: the same list all semester, imported from one CSV / Excel file (name, register number, photo).
+    # photo = file name in data/enroll_photos (the face Upstride check-ins are compared with), '' if none.
     have = {r['name'] for r in q('PRAGMA table_info(tt_students)')}
-    for col in ('year', 'section', 'phone', 'email'):
-        if col not in have:
-            x(f"ALTER TABLE tt_students ADD COLUMN {col} TEXT DEFAULT ''")
+    if have and have != {'reg', 'name', 'photo', 'added_at'}:          # older layout
+        keep = q('SELECT reg, name, added_at FROM tt_students')
+        x('DROP TABLE tt_students')
+    else:
+        keep = []
+    x('''CREATE TABLE IF NOT EXISTS tt_students(reg TEXT PRIMARY KEY, name TEXT NOT NULL,
+           photo TEXT NOT NULL DEFAULT '', added_at TEXT NOT NULL)''')
+    for r in keep:
+        x('INSERT OR IGNORE INTO tt_students(reg,name,photo,added_at) VALUES(?,?,?,?)', r['reg'], r['name'], '', r['added_at'])
     x('''CREATE TABLE IF NOT EXISTS tt_slots(id INTEGER PRIMARY KEY, weekday INTEGER NOT NULL,
            start TEXT NOT NULL, end TEXT NOT NULL, title TEXT NOT NULL, trainer TEXT DEFAULT '',
            room TEXT DEFAULT '')''')
@@ -285,7 +301,7 @@ def register(app, h):
         marks = {r['reg']: r for r in q('SELECT reg, status, time, marked_by FROM tt_attendance WHERE slot_id=? AND date=?',
                                          slot_id, day.isoformat())}
         students = []
-        for r in q('SELECT reg, name, dept FROM tt_students ORDER BY reg'):
+        for r in q('SELECT reg, name, photo FROM tt_students ORDER BY reg'):
             m = marks.get(r['reg'])
             status = m['status'] if m else ('absent' if st == 'closed' else 'pending')
             students.append({**r, 'status': status, 'time': m['time'] if m else '', 'by': m['marked_by'] if m else ''})
@@ -378,19 +394,21 @@ def register(app, h):
     # ---------- trainee list: one file for every class ----------
     @app.post('/api/training/students/import')
     async def import_students(request: Request, file: UploadFile = File(...), sid: str = Depends(guard)):
+        """Replace the trainee list. Columns: Name, Register number, Photo (a picture placed in the row of an
+        Excel sheet; in a CSV, a data:image/...;base64 value or the name of a file in data/enroll_photos)."""
         name = (file.filename or '').lower()
         if not name.endswith(IMPORT_EXTS):
             raise HTTPException(415, 'Upload a CSV or Excel file (.csv, .xlsx, .xls).')
         data = await file.read(MAX_IMPORT + 1)
         if len(data) > MAX_IMPORT:
-            raise HTTPException(413, 'File too large (limit 10 MB).')
+            raise HTTPException(413, 'File too large (limit 25 MB).')
         from roster_parser import parse_registration_file
         try:
-            records, _ = await run_in_threadpool(parse_registration_file, name, data)
+            records, photos = await run_in_threadpool(parse_registration_file, name, data)
         except ValueError as err:
             raise HTTPException(422, str(err))
         if not records:
-            raise HTTPException(422, 'No students found. The file needs a register number column and a name column.')
+            raise HTTPException(422, 'No students found. The file needs a Name and a Register number column.')
         seen, rows = set(), []
         for r in records:
             if r['reg'] not in seen:
@@ -399,34 +417,54 @@ def register(app, h):
         ts = time.strftime('%Y-%m-%dT%H:%M:%S')
         with closing(_h['db']()) as c, c:   # replace the whole list in one step
             c.execute('DELETE FROM tt_students')
-            c.executemany('INSERT INTO tt_students(reg,name,dept,year,section,phone,email,added_at) '
-                          'VALUES(?,?,?,?,?,?,?,?)',
-                          [(r['reg'], r['name'], r['dept'], r['year'], r['section'], r['phone'], r['email'], ts)
-                           for r in rows])
-        log('tt_students_imported', f'{len(rows)} from {name[:60]}', ip(request))
-        return {'imported': len(rows), 'total': registered_count()}
+            c.executemany('INSERT INTO tt_students(reg,name,photo,added_at) VALUES(?,?,?,?)',
+                          [(r['reg'], r['name'], '', ts) for r in rows])
+        enrolled, rejected = 0, []
+        if photos:                          # check each face and save it for the face check
+            enrolled, rejected, _ = await run_in_threadpool(_h['enroll_uploaded_photos'], None, photos, seen)
+        for r in rows:                      # link every trainee who has an enrolled photo (new or from before)
+            if photo_path(r['reg']):
+                x('UPDATE tt_students SET photo=? WHERE reg=?', photo_path(r['reg']).name, r['reg'])
+        with_photo = q("SELECT COUNT(*) n FROM tt_students WHERE photo<>''")[0]['n']
+        log('tt_students_imported', f'{len(rows)} from {name[:60]} photos={enrolled} rejected={len(rejected)}', ip(request))
+        return {'imported': len(rows), 'total': registered_count(), 'photos': enrolled,
+                'with_photo': with_photo, 'rejected': rejected[:30]}
+
+    @app.get('/api/training/photos/{reg}')
+    def trainee_photo(reg: str, sid: str = Depends(guard)):
+        reg = reg.strip().upper()
+        if not _h['REG_RE'].match(reg) or not q('SELECT 1 FROM tt_students WHERE reg=?', reg):
+            raise HTTPException(404, 'No photo')
+        p = photo_path(reg)
+        if not p:
+            raise HTTPException(404, 'No photo')
+        return FileResponse(p)
 
     # ---------- attendance report for one class ----------
     @app.get('/api/training/classes/{slot_id}/{day}/export')
     def export_class(slot_id: int, day: str, request: Request, sid: str = Depends(guard)):
+        """Excel sheet for one class: Name, Register number, Status (Present / Absent). Ready once the window closes."""
         d = parse_day(day)
         s = occurrence(slot_id, d)
-        st = state_of(s, d)
-        marks = {r['reg']: r for r in q('SELECT reg, status, time, marked_by FROM tt_attendance WHERE slot_id=? AND date=?',
-                                         slot_id, d.isoformat())}
-        a, b = window_of(s, d)
-        out = io.StringIO()
-        w = csv.writer(out)
-        w.writerow(['Name', 'Register number', 'Year', 'Department', 'Section', 'Phone number', 'E mail id',
-                    'Class', 'Date', 'Class time', 'Window', 'Status', 'Time', 'Marked by'])
-        for r in q('SELECT reg, name, year, dept, section, phone, email FROM tt_students ORDER BY reg'):
-            m = marks.get(r['reg'])
-            status = m['status'] if m else ('absent' if st == 'closed' else 'pending')
-            w.writerow([safe(v) for v in (r['name'], r['reg'], r['year'], r['dept'], r['section'], r['phone'],
-                                          r['email'], s['title'], d.isoformat(), f"{s['start']}-{s['end']}",
-                                          f'{a:%H:%M}-{b:%H:%M}', status.capitalize(),
-                                          m['time'][:5] if m else '', m['marked_by'] if m else '')])
+        if state_of(s, d) != 'closed':
+            raise HTTPException(409, f"The report is ready after {window_of(s, d)[1]:%H:%M}.")
+        present = {r['reg'] for r in q("SELECT reg FROM tt_attendance WHERE slot_id=? AND date=? AND status='present'",
+                                       slot_id, d.isoformat())}
+        import openpyxl
+        from openpyxl.styles import Font
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = 'Attendance'
+        ws.append(['Name', 'Register number', 'Status'])
+        for cell in ws[1]:
+            cell.font = Font(bold=True)
+        for r in q('SELECT reg, name FROM tt_students ORDER BY reg'):
+            ws.append([safe(r['name']), r['reg'], 'Present' if r['reg'] in present else 'Absent'])
+        ws.column_dimensions['A'].width, ws.column_dimensions['B'].width, ws.column_dimensions['C'].width = 32, 18, 12
+        out = io.BytesIO()
+        wb.save(out)
         log('tt_export', f'{slot_id}/{d}', ip(request))
         fname = re.sub(r'[^a-z0-9]+', '-', s['title'].lower()).strip('-') or 'class'
-        return Response(out.getvalue(), media_type='text/csv',
-                        headers={'Content-Disposition': f'attachment; filename="{fname}-{d.isoformat()}-attendance.csv"'})
+        return Response(out.getvalue(),
+                        media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                        headers={'Content-Disposition': f'attachment; filename="{fname}-{d.isoformat()}-attendance.xlsx"'})

@@ -277,7 +277,9 @@
     $("#dRows").innerHTML = rows.length ? rows.map((s) => `
       <tr>
         <td class="reg">${esc(s.reg)}</td>
-        <td class="name">${esc(s.name)}</td>
+        <td class="name"><span class="tt-person">${s.photo
+          ? `<img class="tt-face" src="/api/training/photos/${encodeURIComponent(s.reg)}" alt="" loading="lazy">`
+          : `<span class="tt-face tt-face-none">${esc(initials(s.name))}</span>`}${esc(s.name)}</span></td>
         <td><span class="pill ${esc(s.status)}">${s.status[0].toUpperCase() + s.status.slice(1)}</span></td>
         <td class="reg">${esc(s.time ? s.time.slice(0, 5) : "")}</td>
         <td class="right">${s.status === "present"
@@ -373,7 +375,8 @@
       const fd = new FormData();
       fd.append("file", f);
       const r = await api("/training/students/import", { method: "POST", body: fd });
-      toast(`${r.imported} students imported`);
+      toast(`${r.imported} students · ${r.with_photo} with photo` + (r.rejected.length ? ` · ${r.rejected.length} photos rejected` : ""));
+      if (r.rejected.length) console.warn("Photos not used:", r.rejected);
       await load();
       if (cur) reloadClass();
     } catch (err) { fail(err); }
