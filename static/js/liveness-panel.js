@@ -10,7 +10,8 @@
   const resultEl = $("#livResult"), btn = $("#livBtn"), regInput = $("#livReg");
   const canvas = document.createElement("canvas");
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const LABEL = { front: "Look straight", left: "Turn left", right: "Turn right", blink: "Close eyes ×2" };
+  const LABEL = { front: "Look straight", left: "Turn left", right: "Turn right" };
+  const TICK = 1000, SECS = 3, BACK = 1500;   // countdown second, seconds per step, pause to look back (ms)
   let stream = null, busy = false, audio = null;
 
   function toast(msg) {
@@ -66,25 +67,30 @@
     return out;
   }
 
-  function beep() {
+  function tone(freq, at, len) {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = freq; g.gain.value = 0.18; o.connect(g); g.connect(audio.destination);
+    o.start(audio.currentTime + at); o.stop(audio.currentTime + at + len);
+  }
+  // beep(): start. beep(true): a step is done (two rising tones), so a student who turned away knows to look back.
+  function beep(done) {
     try {
       audio = audio || new (window.AudioContext || window.webkitAudioContext)();
-      const o = audio.createOscillator(), g = audio.createGain();
-      o.frequency.value = 880; g.gain.value = 0.15; o.connect(g); g.connect(audio.destination);
-      o.start(); o.stop(audio.currentTime + 0.25);
+      if (audio.state === "suspended") audio.resume();
+      if (done) { tone(660, 0, 0.12); tone(990, 0.15, 0.18); } else tone(880, 0, 0.25);
     } catch (e) { /* no sound */ }
   }
 
   function say(text) { promptEl.hidden = !text; promptEl.textContent = text || ""; }
   async function countdown(text, secs) {
     say(text);
-    for (let i = secs; i > 0; i--) { countEl.textContent = i; await sleep(700); }
+    for (let i = secs; i > 0; i--) { countEl.textContent = i; await sleep(TICK); }
     countEl.textContent = "";
   }
 
   function drawSteps(order, now, done) {
     stepsEl.innerHTML = "";
-    ["front"].concat(order || []).forEach((k) => {
+    (order || []).forEach((k) => {
       const li = document.createElement("li"); li.textContent = LABEL[k];
       if (done.includes(k)) li.className = "done"; else if (k === now) li.className = "now";
       stepsEl.append(li);
@@ -124,25 +130,15 @@
       const add = (name, blobs) => blobs.forEach((b, i) => fd.append(name, b, `${name}${i}.jpg`));
       const done = [];
 
-      drawSteps(start.order, "front", done);
-      await countdown(`${start.name}: look straight at the camera`, 3);
-      add("front", await burst(2, 200)); done.push("front");
-
-      for (const act of start.order) {
-        drawSteps(start.order, act, done);
-        if (act === "left" || act === "right") {
-          await countdown(act === "left" ? "Turn your head LEFT" : "Turn your head RIGHT", 2);
-          add(act, await burst(3, 200));
-          say("Look straight again"); await sleep(900);
-        } else {
-          for (const n of ["blink1", "blink2"]) {
-            await countdown(n === "blink1" ? "Close your eyes now" : "Close your eyes again", 2);
-            await sleep(400);
-            add(n, await burst(3, 180));
-            beep(); say("Open your eyes"); await sleep(1100);
-          }
-        }
-        done.push(act);
+      const steps = start.order;                // 2 random steps, e.g. ["front", "left"] or ["right", "left"]
+      for (let i = 0; i < steps.length; i++) {
+        const step = steps[i], first = i === 0, last = i === steps.length - 1;
+        drawSteps(steps, step, done);
+        const text = step === "front" ? "Look straight at the camera" : `Turn your head ${step.toUpperCase()}`;
+        await countdown(first ? `${start.name}: ${text}` : text, first ? SECS + 1 : SECS);
+        add(step, await burst(3, 250)); done.push(step);
+        beep(true);                             // step done: heard even with the head turned away
+        if (!last) { say("Done. Look at the screen"); await sleep(BACK); }
       }
       drawSteps(start.order, null, done);
       say("Checking…");

@@ -109,7 +109,7 @@ A `challenge` reply means the pass and setup are right.
 | Step | Request | Reply |
 |---|---|---|
 | Start | `POST /api/upstride/start` JSON `{"pass": "...", "location": {"lat", "lng", "accuracy"}}` | `{"status":"challenge","name","event":{"id","name","session"},"token","order"}` or `{"status":"already","name"}` |
-| Finish | `POST /api/upstride/finish` form: `pass`, `token`, `event`, `session`, photos `front`, `left`, `right`, `blink1`, `blink2` | `{"job","status":"queued","position","wait"}`: a place in the face-check line |
+| Finish | `POST /api/upstride/finish` form: `pass`, `token`, `event`, `session`, photos for the 2 steps in `order` (any two of `front`, `left`, `right`) | `{"job","status":"queued","position","wait"}`: a place in the face-check line |
 | Result | `GET /api/upstride/result/<job>` every ~2 s | `{"status":"queued","position","wait"}` / `{"status":"checking"}`, then `{"status":"present"\|"already"\|"failed","name","reason"?}` |
 
 Errors come back as `{"detail": "readable message"}`: 401 bad or expired pass, 403 attendance closed, wrong

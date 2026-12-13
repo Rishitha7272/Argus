@@ -30,13 +30,22 @@
     return body;
   }
 
+  const TICK = 1000;          // one countdown second (ms)
+  const SECS = 3;             // countdown for each step (the first step gets one more)
+  const BACK = 1500;          // pause after a step so the student can look back at the screen (ms)
+
   let audio = null;
-  function beep() {
+  function tone(freq, at, len) {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = freq; g.gain.value = 0.18; o.connect(g); g.connect(audio.destination);
+    o.start(audio.currentTime + at); o.stop(audio.currentTime + at + len);
+  }
+  // beep(): start. beep(true): a step is done (two rising tones), so a student who turned away knows to look back.
+  function beep(done) {
     try {
       audio = audio || new (global.AudioContext || global.webkitAudioContext)();
-      const o = audio.createOscillator(), g = audio.createGain();
-      o.frequency.value = 880; g.gain.value = 0.15; o.connect(g); g.connect(audio.destination);
-      o.start(); o.stop(audio.currentTime + 0.25);
+      if (audio.state === "suspended") audio.resume();
+      if (done) { tone(660, 0, 0.12); tone(990, 0.15, 0.18); } else tone(880, 0, 0.25);
     } catch (e) { /* no sound */ }
   }
 
@@ -44,7 +53,7 @@
     const base = argusUrl.replace(/\/+$/, "") + "/api/upstride";
     const say = (t) => onPrompt(t || "");
 
-    // 1. Argus checks the pass and picks the actions (turn left/right, close eyes) in random order.
+    // 1. Argus checks the pass and picks 2 random steps (look straight / turn left / turn right).
     const start = await call(`${base}/start`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pass }),
     });
@@ -63,7 +72,7 @@
       canvas.toBlob(resolve, "image/jpeg", 0.85);
     });
     const burst = async (n, gap) => { const out = []; for (let i = 0; i < n; i++) { out.push(await grab()); if (i < n - 1) await sleep(gap); } return out; };
-    const countdown = async (text, secs) => { for (let i = secs; i > 0; i--) { say(`${text}  ${i}`); await sleep(700); } say(text); };
+    const countdown = async (text, secs) => { for (let i = secs; i > 0; i--) { say(`${text}  ${i}`); await sleep(TICK); } say(text); };
 
     const fd = new FormData();
     fd.append("pass", pass);
@@ -73,23 +82,15 @@
     const add = (name, blobs) => blobs.forEach((b, i) => fd.append(name, b, `${name}${i}.jpg`));
     try {
       video.srcObject = stream; await video.play();
-      onStep("front");
-      await countdown(`${start.name}: look straight at the camera`, 3);
-      add("front", await burst(2, 200));
-      for (const act of start.order) {
-        onStep(act);
-        if (act === "left" || act === "right") {
-          await countdown(act === "left" ? "Turn your head LEFT" : "Turn your head RIGHT", 2);
-          add(act, await burst(3, 200));
-          say("Look straight again"); await sleep(900);
-        } else {                                        // "blink": close eyes twice
-          for (const n of ["blink1", "blink2"]) {
-            await countdown(n === "blink1" ? "Close your eyes now" : "Close your eyes again", 2);
-            await sleep(400);
-            add(n, await burst(3, 180));
-            beep(); say("Open your eyes"); await sleep(1100);
-          }
-        }
+      const steps = start.order;                        // e.g. ["front", "left"] or ["right", "left"]
+      for (let i = 0; i < steps.length; i++) {
+        const step = steps[i], first = i === 0, last = i === steps.length - 1;
+        onStep(step);
+        const text = step === "front" ? "Look straight at the camera" : `Turn your head ${step.toUpperCase()}`;
+        await countdown(first ? `${start.name}: ${text}` : text, first ? SECS + 1 : SECS);
+        add(step, await burst(3, 250));
+        beep(true);                                     // step done: heard even with the head turned away
+        if (!last) { say("Done. Look at the screen"); await sleep(BACK); }
       }
     } finally {
       stream.getTracks().forEach((t) => t.stop());
