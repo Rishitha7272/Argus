@@ -457,9 +457,10 @@ def check_photo_quality(img):
         return f'poor lighting (brightness {mean_b:.0f})'
     return None
 
-def enroll_uploaded_photos(eid, photo_items, known=None):
+def enroll_uploaded_photos(eid, photo_items, known=None, ext='.jpg'):
     """Validate quality, detect single face, check duplicates, save photos, and update embeddings.npz.
-    `known`: register numbers allowed (default: the event's roster; the training page passes its trainees)."""
+    `known`: register numbers allowed (default: the event's roster; the training page passes its trainees).
+    `ext`: saved as REG + ext (the training page saves REG.jpeg)."""
     if known is None:
         known = {r['reg'] for r in q('SELECT reg FROM roster WHERE event_id=?', eid)}
     config.PHOTOS.mkdir(parents=True, exist_ok=True)
@@ -517,7 +518,7 @@ def enroll_uploaded_photos(eid, photo_items, known=None):
                 rejected.append({'file': p.name, 'reason': f'duplicate face (matches {dup_reg})'})
                 continue
 
-            cv2.imwrite(str(config.PHOTOS / f'{reg}.jpg'), img)
+            cv2.imwrite(str(config.PHOTOS / f'{reg}{ext}'), img)
             existing[reg] = emb
             enrolled += 1
 

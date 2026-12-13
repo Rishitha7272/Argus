@@ -391,6 +391,10 @@
       const r = await api("/training/students/import", { method: "POST", body: fd });
       toast(`${r.imported} students · ${r.with_photo} with photo` + (r.rejected.length ? ` · ${r.rejected.length} photos rejected` : ""));
       if (r.rejected.length) console.warn("Photos not used:", r.rejected);
+      const unshared = r.rejected.filter((x) => /not shared with Argus|private photo/.test(x.reason)).length;
+      if (unshared) setTimeout(() => toast(r.drive_account
+        ? `Share the photo folder in Drive with ${r.drive_account}, then import again`
+        : "Photos are private: in Drive, share the photo folder as \"Anyone with the link\", then import again"), 3500);
       await load();
       if (cur) reloadClass();
     } catch (err) { fail(err); }

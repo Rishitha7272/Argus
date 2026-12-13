@@ -26,6 +26,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+import drive_photos
 import venue_api
 from venue_api import (DEFAULT_RADIUS, MAX_ACCURACY, MAX_NETWORKS, RADIUS_MAX, RADIUS_MIN, client_ip,
                        location_in, network_in, network_of)
@@ -117,7 +118,7 @@ def present_count(slot_id, day):
 def photo_path(reg):
     """The enrolled photo of a student (same folder the face check uses), or None."""
     import config
-    for ext in ('.jpg', '.jpeg', '.png', '.webp'):
+    for ext in ('.jpeg', '.jpg', '.png', '.webp'):
         p = config.PHOTOS / f'{reg}{ext}'
         if p.exists():
             return p
@@ -260,6 +261,9 @@ def register(app, h):
     for col in ('win_open', 'win_close'):            # attendance window, HH:MM, NULL = not set
         if col not in cols:
             x(f'ALTER TABLE tt_slots ADD COLUMN {col} TEXT')
+    who = drive_photos.account()
+    print(f'Drive photos: signed in as {who}' if who else
+          'Drive photos: no Google service account key yet (see drive_photos.py); private photo links will fail.')
     x('''CREATE TABLE IF NOT EXISTS tt_venue(slot_id INTEGER PRIMARY KEY REFERENCES tt_slots(id) ON DELETE CASCADE,
            lat REAL NOT NULL, lng REAL NOT NULL, radius_m INTEGER NOT NULL, accuracy_m REAL NOT NULL,
            samples INTEGER NOT NULL, updated_at TEXT NOT NULL)''')
@@ -444,8 +448,9 @@ def register(app, h):
     # ---------- trainee list: one file for every class ----------
     @app.post('/api/training/students/import')
     async def import_students(request: Request, file: UploadFile = File(...), sid: str = Depends(guard)):
-        """Replace the trainee list. Columns: Name, Register number, Photo (a picture placed in the row of an
-        Excel sheet; in a CSV, a data:image/...;base64 value or the name of a file in data/enroll_photos)."""
+        """Replace the trainee list. Columns: Name, Register number, Photo. Photo is a Google Drive link
+        (shared "Anyone with the link"); each is downloaded, saved as REG.jpeg and enrolled for the face check.
+        A picture placed in an Excel row also works."""
         name = (file.filename or '').lower()
         if not name.endswith(IMPORT_EXTS):
             raise HTTPException(415, 'Upload a CSV or Excel file (.csv, .xlsx, .xls).')
@@ -470,14 +475,22 @@ def register(app, h):
             c.executemany('INSERT INTO tt_students(reg,name,photo,added_at) VALUES(?,?,?,?)',
                           [(r['reg'], r['name'], '', ts) for r in rows])
         enrolled, rejected = 0, []
+        links = [(r['reg'], r['photo_link']) for r in rows if r.get('photo_link')]
+        if links:                           # Google Drive links -> REG.jpeg
+            got, failed = await run_in_threadpool(drive_photos.download_all, links)
+            have = {n.split('.')[0] for n, _ in got}
+            photos = [p for p in photos if p[0].split('.')[0] not in have] + got
+            rejected += [{'file': f['reg'], 'reason': f['reason']} for f in failed]
         if photos:                          # check each face and save it for the face check
-            enrolled, rejected, _ = await run_in_threadpool(_h['enroll_uploaded_photos'], None, photos, seen)
+            enrolled, bad, _ = await run_in_threadpool(_h['enroll_uploaded_photos'], None, photos, seen, '.jpeg')
+            rejected += bad
         for r in rows:                      # link every trainee who has an enrolled photo (new or from before)
             if photo_path(r['reg']):
                 x('UPDATE tt_students SET photo=? WHERE reg=?', photo_path(r['reg']).name, r['reg'])
         with_photo = q("SELECT COUNT(*) n FROM tt_students WHERE photo<>''")[0]['n']
         log('tt_students_imported', f'{len(rows)} from {name[:60]} photos={enrolled} rejected={len(rejected)}', ip(request))
         return {'imported': len(rows), 'total': registered_count(), 'photos': enrolled,
+                'drive_account': drive_photos.account() or '',
                 'with_photo': with_photo, 'rejected': rejected[:30]}
 
     @app.get('/api/training/photos/{reg}')

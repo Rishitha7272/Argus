@@ -245,6 +245,9 @@ def parse_registration_file(filename: str, data: bytes):
             'phone': pick(r, 'phone'),
             'email': pick(r, 'email'),
             'team_no': pick(r, 'team'),
+            # a link in the Photo column (e.g. Google Drive); downloaded by drive_photos.py
+            'photo_link': (lambda v: v if v.lower().startswith(('http://', 'https://')) else '')(
+                _clean(r[cols['photo']]) if 0 <= cols['photo'] < len(r) else ''),
         })
         raw_img = row_images.get(idx)
         if raw_img is None and cols['photo'] >= 0 and cols['photo'] < len(r):

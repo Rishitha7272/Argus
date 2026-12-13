@@ -17,3 +17,5 @@ data/manual_matches.csv
 .DS_Store
 data/
 certs/
+# Google service account key (Drive photo import): never commit
+*service-account*.json
