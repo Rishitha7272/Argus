@@ -1,10 +1,9 @@
 """Placement training attendance (for Upstride), separate from events.
 
-A weekly timetable lists the classes. Each class gets an attendance window worked out from its start time:
-it opens OPEN_BEFORE minutes before the class and closes CLOSE_AFTER minutes after the start
-(class 17:00-18:00 -> window 16:55-17:10). Nothing is stored for the window: it follows the clock, so it
-opens and closes on its own. It opens only when the admin has set both the location and the Wi-Fi for that
-class; otherwise it stays shut and the page shows "Needs setup".
+A weekly timetable lists the classes. The admin sets each class's attendance window (opens / closes, e.g.
+16:55-17:10); it is saved with the class and repeats every week. There is no default: a class without a window
+never opens. The window follows the clock, so it opens and closes on its own, and only when the checks that are
+switched on (location, Wi-Fi: venue_api.CHECKS) are set up for that class; otherwise the page shows "Needs setup".
 
 Location and Wi-Fi are saved per timetable slot (the same room every week) and checked by venue_api.
 Students checking in from Upstride are matched to the open class (see upstride_api.py).
@@ -27,11 +26,10 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+import venue_api
 from venue_api import (DEFAULT_RADIUS, MAX_ACCURACY, MAX_NETWORKS, RADIUS_MAX, RADIUS_MIN, client_ip,
                        location_in, network_in, network_of)
 
-OPEN_BEFORE = timedelta(minutes=5)
-CLOSE_AFTER = timedelta(minutes=10)
 GRACE = timedelta(minutes=2)          # a face check started just before closing may still finish
 DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 UPCOMING_DAYS = 7
@@ -45,9 +43,21 @@ def _now():
     return datetime.now().replace(microsecond=0)
 
 
+def at(day, hm):
+    return datetime.combine(day, datetime.strptime(hm, '%H:%M').time())
+
+
 def window_of(slot, day):
-    start = datetime.combine(day, datetime.strptime(slot['start'], '%H:%M').time())
-    return start - OPEN_BEFORE, start + CLOSE_AFTER
+    """(opens, closes) set by the admin for this class, or None if not set yet."""
+    if not slot.get('win_open') or not slot.get('win_close'):
+        return None
+    return at(day, slot['win_open']), at(day, slot['win_close'])
+
+
+def finish_of(slot, day):
+    """When attendance for this class is over: the window's close, or the class end if no window was set."""
+    w = window_of(slot, day)
+    return w[1] if w else at(day, slot['end'])
 
 
 def setup_of(slot_id):
@@ -57,14 +67,22 @@ def setup_of(slot_id):
     return (dict(v[0]) if v else None), nets
 
 
+def is_ready(v, nets):
+    """Attendance can open: each check that is switched on has been set up (venue_api.CHECKS)."""
+    return bool((v or not venue_api.CHECKS['location']) and (nets or not venue_api.CHECKS['wifi']))
+
+
 def state_of(slot, day, now=None):
-    """closed | open | blocked (window now, setup missing) | scheduled | setup (future, setup missing)."""
+    """closed | nowindow (no window set) | open | blocked (window now, setup missing) | scheduled |
+    setup (future, setup missing)."""
     now = now or _now()
-    a, b = window_of(slot, day)
-    v, nets = setup_of(slot['id'])
-    ready = bool(v and nets)
-    if now >= b:
+    if now >= finish_of(slot, day):
         return 'closed'
+    w = window_of(slot, day)
+    if not w:
+        return 'nowindow'
+    a, b = w
+    ready = is_ready(*setup_of(slot['id']))
     if now >= a:
         return 'open' if ready else 'blocked'
     return 'scheduled' if ready else 'setup'
@@ -111,11 +129,12 @@ def registered_count():
 
 
 def item(s, day, now=None):
-    a, b = window_of(s, day)
+    w = window_of(s, day)
     v, nets = setup_of(s['id'])
     return {'slot': s['id'], 'date': day.isoformat(), 'day': DAYS[s['weekday']], 'title': s['title'],
             'trainer': s['trainer'], 'room': s['room'], 'start': s['start'], 'end': s['end'],
-            'opens': a.strftime('%H:%M'), 'closes': b.strftime('%H:%M'), 'state': state_of(s, day, now),
+            'opens': w[0].strftime('%H:%M') if w else '', 'closes': w[1].strftime('%H:%M') if w else '',
+            'state': state_of(s, day, now),
             'location': bool(v), 'wifi': bool(nets), 'present': present_count(s['id'], day),
             'registered': registered_count()}
 
@@ -147,9 +166,12 @@ class ClassTarget:
         st = state_of(self.s, self.day, now)
         if st == 'open':
             return
-        a, b = window_of(self.s, self.day)
-        if finishing and st == 'closed' and now <= b + GRACE:
+        w = window_of(self.s, self.day)
+        if finishing and st == 'closed' and w and now <= w[1] + GRACE:
             return
+        if st == 'nowindow' or not w:
+            raise HTTPException(403, 'Attendance for this class has no time window yet. Ask the admin.')
+        a, b = w
         if st in ('blocked', 'setup'):
             raise HTTPException(403, 'Attendance for this class is not set up yet. Ask the admin.')
         if st == 'scheduled':
@@ -234,6 +256,10 @@ def register(app, h):
     x('''CREATE TABLE IF NOT EXISTS tt_slots(id INTEGER PRIMARY KEY, weekday INTEGER NOT NULL,
            start TEXT NOT NULL, end TEXT NOT NULL, title TEXT NOT NULL, trainer TEXT DEFAULT '',
            room TEXT DEFAULT '')''')
+    cols = {r['name'] for r in q('PRAGMA table_info(tt_slots)')}
+    for col in ('win_open', 'win_close'):            # attendance window, HH:MM, NULL = not set
+        if col not in cols:
+            x(f'ALTER TABLE tt_slots ADD COLUMN {col} TEXT')
     x('''CREATE TABLE IF NOT EXISTS tt_venue(slot_id INTEGER PRIMARY KEY REFERENCES tt_slots(id) ON DELETE CASCADE,
            lat REAL NOT NULL, lng REAL NOT NULL, radius_m INTEGER NOT NULL, accuracy_m REAL NOT NULL,
            samples INTEGER NOT NULL, updated_at TEXT NOT NULL)''')
@@ -258,11 +284,11 @@ def register(app, h):
             d = now.date() + timedelta(days=i)
             for s in (t for t in slots if t["weekday"] == d.weekday()):
                 upcoming.append(item(s, d, now))
-        return {'now': now.isoformat(), 'today': DAYS[now.weekday()], 'days': DAYS,
-                'open_before': int(OPEN_BEFORE.total_seconds() // 60),
-                'close_after': int(CLOSE_AFTER.total_seconds() // 60),
+        return {'now': now.isoformat(), 'today': DAYS[now.weekday()], 'days': DAYS, 'checks': dict(venue_api.CHECKS),
                 'registered': registered_count(),
-                'slots': [{**s, 'day': DAYS[s['weekday']], 'ready': all(setup_of(s['id']))} for s in slots],
+                'slots': [{**s, 'day': DAYS[s['weekday']],
+                           'ready': bool(s['win_open'] and s['win_close']) and is_ready(*setup_of(s['id']))}
+                          for s in slots],
                 'upcoming': upcoming}
 
     # ---------- timetable ----------
@@ -273,18 +299,42 @@ def register(app, h):
         title: str = Field(min_length=1, max_length=60)
         trainer: str = Field('', max_length=60)
         room: str = Field('', max_length=60)
+        win_open: str = Field('', pattern=r"^(|([01]\d|2[0-3]):[0-5]\d)$")
+        win_close: str = Field('', pattern=r"^(|([01]\d|2[0-3]):[0-5]\d)$")
+
+    def check_window(o, c):
+        if bool(o) != bool(c):
+            raise HTTPException(422, 'Set both the opening and the closing time.')
+        if o and c <= o:
+            raise HTTPException(422, 'The window must close after it opens.')
 
     @app.post('/api/training/slots')
     def add_slot(body: NewSlot, request: Request, sid: str = Depends(guard)):
         if body.end <= body.start:
             raise HTTPException(422, 'The class must end after it starts.')
+        check_window(body.win_open, body.win_close)
         clash = q('SELECT title FROM tt_slots WHERE weekday=? AND start<? AND end>?', body.weekday, body.end, body.start)
         if clash:
             raise HTTPException(409, f"Overlaps {clash[0]['title']}.")
-        new = x('INSERT INTO tt_slots(weekday,start,end,title,trainer,room) VALUES(?,?,?,?,?,?)',
-                body.weekday, body.start, body.end, body.title.strip(), body.trainer.strip(), body.room.strip())
+        new = x('INSERT INTO tt_slots(weekday,start,end,title,trainer,room,win_open,win_close) VALUES(?,?,?,?,?,?,?,?)',
+                body.weekday, body.start, body.end, body.title.strip(), body.trainer.strip(), body.room.strip(),
+                body.win_open or None, body.win_close or None)
         log('tt_slot_added', f'{new} {DAYS[body.weekday]} {body.start}-{body.end} {body.title}', ip(request))
         return {'id': new}
+
+    class SetWindow(BaseModel):
+        opens: str = Field('', pattern=r"^(|([01]\d|2[0-3]):[0-5]\d)$")
+        closes: str = Field('', pattern=r"^(|([01]\d|2[0-3]):[0-5]\d)$")
+        date: str
+
+    @app.put('/api/training/slots/{slot_id}/window')
+    def set_window(slot_id: int, body: SetWindow, request: Request, sid: str = Depends(guard)):
+        """Set (or clear, with both empty) the attendance window of a class; it repeats every week."""
+        slot(slot_id)
+        check_window(body.opens, body.closes)
+        x('UPDATE tt_slots SET win_open=?, win_close=? WHERE id=?', body.opens or None, body.closes or None, slot_id)
+        log('tt_window_set', f"{slot_id} {body.opens or '-'}-{body.closes or '-'}", ip(request))
+        return details(slot_id, parse_day(body.date), request)
 
     @app.delete('/api/training/slots/{slot_id}')
     def delete_slot(slot_id: int, request: Request, sid: str = Depends(guard)):
@@ -307,7 +357,7 @@ def register(app, h):
             students.append({**r, 'status': status, 'time': m['time'] if m else '', 'by': m['marked_by'] if m else ''})
         mine = network_of(client_ip(request))
         return {**item(s, day), 'venue': v, 'networks': nets, 'your_network': mine,
-                'on_wifi': bool(mine and mine in nets), 'max_accuracy': MAX_ACCURACY,
+                'on_wifi': bool(mine and mine in nets), 'max_accuracy': MAX_ACCURACY, 'checks': dict(venue_api.CHECKS),
                 'default_radius': DEFAULT_RADIUS, 'students': students,
                 'absent': sum(1 for t in students if t["status"] == "absent")}
 
@@ -447,7 +497,7 @@ def register(app, h):
         d = parse_day(day)
         s = occurrence(slot_id, d)
         if state_of(s, d) != 'closed':
-            raise HTTPException(409, f"The report is ready after {window_of(s, d)[1]:%H:%M}.")
+            raise HTTPException(409, f"The report is ready after {finish_of(s, d):%H:%M}.")
         present = {r['reg'] for r in q("SELECT reg FROM tt_attendance WHERE slot_id=? AND date=? AND status='present'",
                                        slot_id, d.isoformat())}
         import openpyxl

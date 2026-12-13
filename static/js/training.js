@@ -6,7 +6,7 @@
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-  const STATE = { open: "Open", scheduled: "Scheduled", setup: "Needs setup", blocked: "Not ready", closed: "Closed" };
+  const STATE = { open: "Open", scheduled: "Scheduled", setup: "Needs setup", blocked: "Not ready", closed: "Closed", nowindow: "No window" };
   const RADII = [20, 30, 50, 75, 100, 150, 200];
   const SAMPLE_MS = 15000;
   const ICON_PIN = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z"/></svg>';
@@ -134,6 +134,12 @@
   $("#calNext").addEventListener("click", () => { week += 1; if (data) renderCalendar(); });
   $("#calToday").addEventListener("click", () => { week = 0; if (data) renderCalendar(); });
 
+  // a check switched off in .env (CHECK_LOCATION / CHECK_WIFI=false) shows as "off"
+  const checkOn = (k) => !data || !data.checks || data.checks[k] !== false;
+  const tag = (set, k, icon, label) => checkOn(k)
+    ? `<i class="${set ? "on" : ""}">${icon}${label}</i>`
+    : `<i class="off" title="Turned off for testing">${icon}${label} off</i>`;
+
   function renderSchedule() {
     const today = data.now.slice(0, 10);
     const items = data.upcoming.filter((u) => range === "week" || u.date === today);
@@ -154,7 +160,7 @@
           </div>
           <div class="event-badges">${statePill(u.state)}</div>
         </div>
-        <div class="tt-window">${u.opens}<small>– ${u.closes}</small></div>
+        ${u.opens ? `<div class="tt-window">${u.opens}<small>– ${u.closes}</small></div>` : `<div class="tt-window tt-window-none">Window not set</div>`}
         <div class="event-metrics">
           <div class="event-metric"><span>Registered</span><strong>${u.registered}</strong></div>
           <div class="event-metric event-metric--attended"><span>Present</span><strong>${u.present}</strong></div>
@@ -167,10 +173,10 @@
           <span class="seg-absent" data-w="${pct(absent, u.registered)}"></span>
         </div>
         <div class="event-card-foot">
-          <span class="tt-ready"><i class="${u.location ? "on" : ""}">${ICON_PIN}Location</i><i class="${u.wifi ? "on" : ""}">${ICON_WIFI}Wi-Fi</i></span>
+          <span class="tt-ready">${tag(u.location, "location", ICON_PIN, "Location")}${tag(u.wifi, "wifi", ICON_WIFI, "Wi-Fi")}</span>
           <span class="tt-foot-actions">
             <button type="button" class="btn btn-outline btn-sm tt-export" data-export="${u.slot}|${u.date}"${done ? "" : " disabled"}
-              title="${done ? "Download attendance" : "Available after " + u.closes}">
+              title="${done ? "Download attendance" : "Available after " + (u.closes || u.end)}">
               <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m0 0 3-3m-3 3L5 7M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
               Export</button>
             <button type="button" class="btn btn-outline btn-sm" tabindex="-1">Details</button>
@@ -234,7 +240,14 @@
     $("#sReg").textContent = c.registered;
     $("#sPresent").textContent = present;
     $("#sAbsent").textContent = c.state === "closed" ? c.absent : "—";
-    $("#sWindow").textContent = `${c.opens}–${c.closes}`;
+    $("#sWindow").textContent = c.opens ? `${c.opens}–${c.closes}` : "Not set";
+    $("#winTile").dataset.on = c.opens ? "1" : "0";
+    $("#winState").textContent = c.opens ? `${c.opens} – ${c.closes}` : "Not set";
+    if (document.activeElement !== $("#winOpen") && document.activeElement !== $("#winClose")) {
+      $("#winOpen").value = c.opens || "";
+      $("#winClose").value = c.closes || "";
+    }
+    $("#winClear").disabled = !c.opens;
     $("#pReg").textContent = "100% roster";
     $("#pPresent").textContent = pct(present, c.registered) + "%";
     $("#pAbsent").textContent = c.state === "closed" ? pct(c.absent, c.registered) + "%" : "";
@@ -250,8 +263,9 @@
 
     // location
     const v = c.venue;
-    $("#locTile").dataset.on = v ? "1" : "0";
-    $("#locState").textContent = sampling ? "Reading…" : v ? `${v.radius_m} m` : "Not set";
+    const locOn = !c.checks || c.checks.location !== false, wifiOn = !c.checks || c.checks.wifi !== false;
+    $("#locTile").dataset.on = !locOn ? "off" : v ? "1" : "0";
+    $("#locState").textContent = !locOn ? "Off" : sampling ? "Reading…" : v ? `${v.radius_m} m` : "Not set";
     $("#locVal").textContent = v ? `${v.lat.toFixed(5)}, ${v.lng.toFixed(5)} · ±${Math.round(v.accuracy_m)} m` : "";
     const r = $("#locRadius");
     if (!r.options.length) r.innerHTML = RADII.map((x) => `<option value="${x}">${x} m</option>`).join("");
@@ -262,8 +276,8 @@
     $("#locClear").disabled = !v || sampling;
 
     // wi-fi
-    $("#wifiTile").dataset.on = c.networks.length ? "1" : "0";
-    $("#wifiState").textContent = c.networks.length ? (c.on_wifi ? "Connected" : `${c.networks.length} saved`) : "Not set";
+    $("#wifiTile").dataset.on = !wifiOn ? "off" : c.networks.length ? "1" : "0";
+    $("#wifiState").textContent = !wifiOn ? "Off" : c.networks.length ? (c.on_wifi ? "Connected" : `${c.networks.length} saved`) : "Not set";
     $("#wifiVal").textContent = c.networks.join(" · ");
     $("#wifiClear").disabled = !c.networks.length;
 
@@ -384,6 +398,26 @@
   });
   $("#importBtn").addEventListener("click", () => $("#importFile").click());
 
+  /* ---------- attendance window (per class, repeats every week) ---------- */
+  $("#winForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const opens = $("#winOpen").value, closes = $("#winClose").value;
+    if (!opens || !closes) return toast("Set both times.");
+    if (closes <= opens) return toast("The window must close after it opens.");
+    try {
+      cur = await send("PUT", `/training/slots/${cur.slot}/window`, { opens, closes, date: cur.date });
+      renderClass(); load(); toast("Window saved");
+    } catch (err) { fail(err); }
+  });
+  $("#winClear").addEventListener("click", async () => {
+    if (!confirm("Clear the window? Attendance will not open for this class until a window is set.")) return;
+    try {
+      cur = await send("PUT", `/training/slots/${cur.slot}/window`, { opens: "", closes: "", date: cur.date });
+      $("#winOpen").value = ""; $("#winClose").value = "";
+      renderClass(); load();
+    } catch (err) { fail(err); }
+  });
+
   /* ---------- add class ---------- */
   const addModal = $("#addModal");
   const openAdd = () => {
@@ -402,6 +436,7 @@
     const body = {
       weekday: +$("#aDay").value, start: $("#aStart").value, end: $("#aEnd").value,
       title: $("#aTitle").value.trim(), trainer: $("#aTrainer").value.trim(), room: $("#aRoom").value.trim(),
+      win_open: $("#aWinOpen").value, win_close: $("#aWinClose").value,
     };
     const err = $("#addError");
     if (!body.title) { err.textContent = "Enter the class name."; err.hidden = false; return; }

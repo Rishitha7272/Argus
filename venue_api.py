@@ -28,6 +28,7 @@ any position, and a web page cannot detect that. This stops casual check-ins fro
 Hooked into app.py with:  import venue_api; venue_api.register(app, globals())"""
 import ipaddress
 import math
+import os
 import time
 
 from fastapi import Depends, HTTPException, Request
@@ -40,6 +41,10 @@ WIFI_REFUSED = ('Connect to the venue Wi-Fi to give attendance. Mobile data, VPN
                 'are not accepted: turn them off and try again.')
 DEFAULT_RADIUS = 50
 _h = {}
+# On/off switches, read from .env at start-up (default on). Turn off for testing from anywhere:
+#   CHECK_LOCATION=false   CHECK_WIFI=false
+# Off = the check is skipped everywhere (events and training); saved venues and networks are kept.
+CHECKS = {'location': True, 'wifi': True}
 
 
 def distance_m(lat1, lng1, lat2, lng2):
@@ -94,8 +99,8 @@ def check_network(eid, request):
 
 
 def network_in(allowed, request):
-    """Raise 403 unless the request comes from one of `allowed` (no check if it is empty)."""
-    if not allowed:
+    """Raise 403 unless the request comes from one of `allowed` (no check if it is empty or switched off)."""
+    if not allowed or not CHECKS['wifi']:
         return None
     net = network_of(client_ip(request))
     if net not in allowed:
@@ -115,8 +120,8 @@ def check_location(eid, loc):
 
 
 def location_in(v, loc):
-    """Raise 403 unless `loc` is inside venue `v` ({lat, lng, radius_m}; no check if None)."""
-    if not v:
+    """Raise 403 unless `loc` is inside venue `v` ({lat, lng, radius_m}; no check if None or switched off)."""
+    if not v or not CHECKS['location']:
         return None
     if loc is None:
         raise HTTPException(403, 'Allow location access so Argus can confirm you are at the venue, then try again.')
@@ -132,6 +137,13 @@ def location_in(v, loc):
 
 def register(app, h):
     _h.update(h)
+    env = h.get('ENV', {})
+    for k in CHECKS:
+        val = os.environ.get(f'CHECK_{k.upper()}') or env.get(f'CHECK_{k.upper()}') or 'true'
+        CHECKS[k] = val.strip().lower() not in ('false', '0', 'no', 'off')
+    off = [k for k, on in CHECKS.items() if not on]
+    if off:
+        print(f"Venue checks OFF for testing: {', '.join(off)} (set CHECK_LOCATION / CHECK_WIFI=true in .env to turn on).")
     guard, event, x, log = h['guard'], h['event'], h['x'], h['log']
     x('''CREATE TABLE IF NOT EXISTS venues(
            event_id INTEGER PRIMARY KEY REFERENCES events(id) ON DELETE CASCADE,

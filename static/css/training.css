@@ -144,6 +144,8 @@
   padding: 4px 9px; border-radius: 999px; background: rgba(255, 241, 242, 0.7); color: #BE123C;
 }
 .tt-ready i.on { background: var(--present-bg); color: var(--present); }
+.tt-ready i.off { background: #F1F5F9; color: #64748B; }
+.setup-tile[data-on="off"] .setup-icon, .setup-tile[data-on="off"] .setup-state { background: #F1F5F9; color: #64748B; }
 .tt-empty-state { grid-column: 1 / -1; }
 
 /* status pills (history.css .ev-status-pill) */
@@ -161,6 +163,14 @@
 .stat--present .stat-bar span { background: #3B82F6; }
 #sWindow { font-size: 1.15rem; padding-top: 6px; white-space: nowrap; }
 
+.win-row { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+.win-field { display: grid; gap: 4px; font-size: .74rem; font-weight: 700; color: var(--muted); }
+.win-field input { height: 38px; padding: 0 12px; border-radius: 12px; width: 140px; font-variant-numeric: tabular-nums; }
+.win-dash { padding-bottom: 9px; font-weight: 800; color: var(--muted); }
+.win-row .btn { height: 38px; }
+.tt-window-none { font-size: 1rem; color: #B45309; }
+.ev-status-pill[data-state="nowindow"] { background: rgba(255, 251, 235, .9); color: #B45309; }
+.ev-status-pill[data-state="nowindow"] .dot { background: #F59E0B; }
 .tt-setup { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .setup-tile {
   display: flex; flex-direction: column; gap: 10px; padding: 14px 16px;

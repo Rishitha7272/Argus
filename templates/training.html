@@ -9,7 +9,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/css/attendance.css">
   <link rel="stylesheet" href="/static/css/history.css">
-  <link rel="stylesheet" href="/static/css/training.css?v=6">
+  <link rel="stylesheet" href="/static/css/training.css?v=8">
 </head>
 <body data-role="admin">
 
@@ -142,6 +142,21 @@
           </div>
         </dl>
 
+        <div class="setup-tile win-tile" id="winTile">
+          <div class="setup-top">
+            <span class="setup-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span>
+            <strong>Attendance window</strong>
+            <span class="setup-state" id="winState">Not set</span>
+          </div>
+          <form class="win-row" id="winForm" novalidate>
+            <label class="win-field"><span>Opens</span><input type="time" id="winOpen" required></label>
+            <span class="win-dash" aria-hidden="true">–</span>
+            <label class="win-field"><span>Closes</span><input type="time" id="winClose" required></label>
+            <button type="submit" class="btn btn-primary btn-sm" id="winSave">Save</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="winClear">Clear</button>
+          </form>
+        </div>
+
         <div class="tt-setup">
           <div class="setup-tile" id="locTile">
             <div class="setup-top">
@@ -218,6 +233,10 @@
           <div class="field"><label for="aEnd">End</label><input id="aEnd" type="time" value="18:00" required></div>
         </div>
         <div class="tt-form-row two">
+          <div class="field"><label for="aWinOpen">Attendance opens</label><input id="aWinOpen" type="time"></div>
+          <div class="field"><label for="aWinClose">Attendance closes</label><input id="aWinClose" type="time"></div>
+        </div>
+        <div class="tt-form-row two">
           <div class="field"><label for="aTrainer">Trainer</label><input id="aTrainer" maxlength="60"></div>
           <div class="field"><label for="aRoom">Room</label><input id="aRoom" maxlength="60"></div>
         </div>
@@ -233,7 +252,7 @@
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <script src="/static/js/nav.js"></script>
-  <script src="/static/js/training.js?v=6"></script>
+  <script src="/static/js/training.js?v=8"></script>
   <script src="/static/js/profile.js"></script>
   <script src="/static/js/buttons.js" defer></script>
 </body>
